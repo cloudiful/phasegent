@@ -14,6 +14,7 @@ import {
   readRepositoryDirectories,
 } from "./binding.js";
 import { locationDirectory, phasegentCallsDisabled, safeText, warn } from "./runtime.js";
+import { verifiedDirectory } from "./directory.js";
 
 // Mirrors the host git strategy's command (packages/core/src/git.ts:657) so a
 // failed acquire never breaks worktree creation in a phasegent checkout.
@@ -51,7 +52,8 @@ export function worktreeStrategyDefinition(options) {
       // this always degrades to the plain git worktree below — no directory
       // association is ever recorded without an owner.
       const acquired = await options.acquire(issueId, null, sourceDirectory, { isolate: true });
-      if (acquired && typeof acquired.path === "string" && acquired.path.length > 0) {
+      if (acquired && typeof acquired.path === "string" && acquired.path.length > 0 &&
+          (options.verifyDirectory || verifiedDirectory)(acquired.path)) {
         return { directory: acquired.path };
       }
       warn("phasegent: worktree acquire failed; falling back to a plain git worktree");
@@ -83,6 +85,7 @@ export function worktreeStrategyDefinition(options) {
       for (const directory of directories || []) {
         if (!directory || typeof directory !== "object") continue;
         if (!directoryMatchesBinding(directory, binding)) continue;
+        if (!(options.verifyDirectory || verifiedDirectory)(directory.worktree_path)) continue;
         push(directory.worktree_path, "worktree");
       }
       return entries;
@@ -113,6 +116,7 @@ export async function registerWorktreeStrategy(context, deps) {
     acquire: (deps && deps.acquire) || acquireWorktree,
     gitAdd: (deps && deps.gitAdd) || gitWorktreeAdd,
     readDirectories: (deps && deps.readDirectories) || readRepositoryDirectories,
+    verifyDirectory: (deps && deps.verifyDirectory) || verifiedDirectory,
   });
   return await transform((editor) => {
     editor.add(definition);

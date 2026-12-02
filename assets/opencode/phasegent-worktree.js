@@ -80,6 +80,19 @@ function locationDirectory(context) {
   return location && typeof location.directory === "string" ? location.directory : null;
 }
 
+// assets/opencode/src/directory.js
+import { lstatSync } from "node:fs";
+
+function verifiedDirectory(directory, inspect = lstatSync) {
+  if (typeof directory !== "string" || directory.length === 0) return false;
+  try {
+    const metadata = inspect(directory);
+    return metadata.isDirectory() && !metadata.isSymbolicLink();
+  } catch (_) {
+    return false;
+  }
+}
+
 // assets/opencode/src/binding.js
 // Local, offline probes around the `phasegent` CLI: branch binding, worktree
 // acquire, and the registered-directory reads. All calls stay local: no
@@ -373,26 +386,26 @@ function directoryMatchesBinding(directory, binding) {
   );
 }
 
-function verifiedBindingDirectory(directories, binding, sessionId) {
+function verifiedBindingDirectory(directories, binding, sessionId, verify = verifiedDirectory) {
   if (!Array.isArray(directories) || !validBinding(binding)) return null;
   const matches = directories.filter((directory) => directoryMatchesBinding(directory, binding));
   if (matches.length !== 1) return null;
   const directory = matches[0];
   const sessions = directory.sessions || [];
   if (sessions.length > 0 && !sessions.includes(sessionId)) return null;
-  return directory.worktree_path;
+  return verify(directory.worktree_path) ? directory.worktree_path : null;
 }
 
 // Number-only compatibility helper for callers that already proved the
 // repository. Placement itself uses `verifiedBindingDirectory`.
-function verifiedIssueDirectory(directories, issueId, sessionId) {
+function verifiedIssueDirectory(directories, issueId, sessionId, verify = verifiedDirectory) {
   if (!Array.isArray(directories)) return null;
   const matches = directories.filter((directory) => directoryAssociatesIssue(directory, issueId));
   if (matches.length !== 1) return null;
   const directory = matches[0];
   const sessions = directory.sessions || [];
   if (sessions.length > 0 && !sessions.includes(sessionId)) return null;
-  return directory.worktree_path;
+  return verify(directory.worktree_path) ? directory.worktree_path : null;
 }
 
 // assets/opencode/src/roles.js
@@ -2747,13 +2760,17 @@ function forgetSessionWorktree(sessionId, _directory) {
 //
 // A parent the host cannot describe gives the child nothing at all: no cached
 // directory, no issue-directory discovery, and never a stale target.
-async function inheritedWorktree(context, parentId, readDirectory) {
+async function inheritedWorktree(context, parentId, readDirectory, verify = verifiedDirectory) {
   if (parentId === undefined || parentId === null) return null;
   const key = String(parentId);
-  const registered = sessionWorktrees.get(key);
+  let registered = sessionWorktrees.get(key);
+  if (registered && !verify(registered)) {
+    forgetSessionWorktree(parentId, registered);
+    registered = null;
+  }
   const read = readDirectory || readAuthoritativeDirectory;
   const directory = await read(context, parentId);
-  if (!directory) return null;
+  if (!directory || !verify(directory)) return null;
   if (!registered) return directory;
   if (directory === registered) {
     markConfirmed(parentId);
@@ -2786,10 +2803,14 @@ async function inheritedWorktree(context, parentId, readDirectory) {
 // `context.location` and not the `currentDirectory` compatibility hint — is what
 // decides whether a move is needed. When the host cannot report it, a decided
 // placement is never guessed from plugin context.
-async function moveSessionToWorktree(context, sessionId, directory, _currentDirectory) {
+async function moveSessionToWorktree(context, sessionId, directory, _currentDirectory, verify = verifiedDirectory) {
   if (typeof directory !== "string" || directory.length === 0) return;
   if (sessionId === undefined || sessionId === null) return;
   const key = String(sessionId);
+  if (!verify(directory)) {
+    forgetSessionWorktree(sessionId, directory);
+    throw new Error(`${PLACEMENT_ERROR_PREFIX} unverified target for '${key}': ${directory}`);
+  }
   if (placedSessions.has(key)) return;
   if (!context) {
     throw new Error(
@@ -2840,6 +2861,10 @@ async function moveSessionToWorktree(context, sessionId, directory, _currentDire
         `${PLACEMENT_ERROR_PREFIX} unverified for '${key}': the host could not report the ` +
           `current directory, so '${key}' cannot be moved to ${directory}`,
       );
+    }
+    if (!verify(directory)) {
+      forgetSessionWorktree(sessionId, directory);
+      throw new Error(`${PLACEMENT_ERROR_PREFIX} unverified target for '${key}': ${directory}`);
     }
     if (located === directory) {
       placedSessions.add(key); // the session already sits in the worktree
@@ -2901,10 +2926,14 @@ async function moveSessionToWorktree(context, sessionId, directory, _currentDire
 
 // Exact-session reuse: a session's own registered worktree, or nothing. Never a
 // cross-session fallback.
-async function reuseRememberedWorktree(context, sessionId) {
+async function reuseRememberedWorktree(context, sessionId, verify = verifiedDirectory) {
   const known = worktreeForSession(sessionId);
   if (!known) return null;
-  await moveSessionToWorktree(context, sessionId, known);
+  if (!verify(known)) {
+    forgetSessionWorktree(sessionId, known);
+    return null;
+  }
+  await moveSessionToWorktree(context, sessionId, known, undefined, verify);
   return known;
 }
 
@@ -3012,12 +3041,16 @@ function isPlacementFailure(error) {
   return error instanceof Error && error.message.startsWith(PLACEMENT_ERROR_PREFIX);
 }
 
-async function discoverWorktreeForSession(sessionId, cwd) {
+async function discoverWorktreeForSession(sessionId, cwd, verify = verifiedDirectory) {
   if (phasegentCallsDisabled()) return null;
   try {
     if (!sessionId) return null;
     const known = worktreeForSession(sessionId);
-    if (known) return known;
+    if (known) {
+      if (verify(known)) return known;
+      forgetSessionWorktree(sessionId, known);
+      return null;
+    }
     const binding = await readBranchBinding(cwd);
     if (!binding) return null;
     // The directory list is scoped to the repository the session is currently
@@ -3025,7 +3058,7 @@ async function discoverWorktreeForSession(sessionId, cwd) {
     // identity from the binding, never a matching number alone.
     const directories = await readRepositoryDirectories(cwd);
     if (!directories) return null;
-    const path = verifiedBindingDirectory(directories, binding, sessionId);
+    const path = verifiedBindingDirectory(directories, binding, sessionId, verify);
     if (!path) return null;
     // A target the host moved this session out of stays abandoned: the
     // relocation is authoritative and rediscovery must not resurrect it. The
@@ -3068,6 +3101,12 @@ function warnRefusedPlacement(sessionId, issueId) {
 // can exercise that order without the phasegent CLI.
 async function ensureSessionWorktree(context, sessionId, deps) {
   if (!sessionId) return null;
+  const verify = (deps && deps.verifyDirectory) || verifiedDirectory;
+  const remembered = worktreeForSession(sessionId);
+  if (remembered && !verify(remembered)) {
+    forgetSessionWorktree(sessionId, remembered);
+    return null;
+  }
   // `PHASEGENT_WORKTREE_NO_DISCOVER` keeps the adapter inert: the exact
   // in-memory lookup is local, and no host read or auto-move follows,
   // because a move whose current location cannot be verified must never run.
@@ -3091,27 +3130,31 @@ async function ensureSessionWorktree(context, sessionId, deps) {
     // child whose parent moved follows it.
     const info = await readInfo(context, sessionId);
     if (info && info.parentID) {
-      return await inheritParentWorktree(context, sessionId, info, readDirectory);
+      return await inheritParentWorktree(context, sessionId, info, readDirectory, verify);
     }
     const registered = worktreeForSession(sessionId);
     if (registered) {
       // Move-only placement: a move the host cannot perform fails the prompt.
-      await moveSessionToWorktree(context, sessionId, registered);
+      await moveSessionToWorktree(context, sessionId, registered, undefined, verify);
       return registered;
     }
     // The probes run where the session actually is: the plugin's own context
     // location and the cached session record are not the session's directory and
     // never decide where a session is placed.
     const cwd = await readDirectory(context, sessionId);
-    const discovered = await discover(sessionId, cwd);
+    const discovered = await discover(sessionId, cwd, verify);
     if (discovered) {
+      if (!verify(discovered)) {
+        forgetSessionWorktree(sessionId, discovered);
+        return null;
+      }
       if (targetAbandoned(sessionId, discovered)) {
         // The host moved this session out of that target, so the rediscovery
         // must not put it back.
         forgetSessionWorktree(sessionId, discovered);
         return null;
       }
-      await moveSessionToWorktree(context, sessionId, discovered);
+      await moveSessionToWorktree(context, sessionId, discovered, undefined, verify);
       return discovered;
     }
     const binding = await readBinding(cwd);
@@ -3139,8 +3182,8 @@ async function ensureSessionWorktree(context, sessionId, deps) {
 // record, and the parent's own stale target is reconciled before the child
 // follows it. The child's target is registered here and its origin comes from
 // the authoritative read inside the move below.
-async function inheritParentWorktree(context, sessionId, info, readDirectory) {
-  const target = await inheritedWorktree(context, info.parentID, readDirectory);
+async function inheritParentWorktree(context, sessionId, info, readDirectory, verify) {
+  const target = await inheritedWorktree(context, info.parentID, readDirectory, verify);
   if (!target) return null;
   // The host moved this child out of that target before: the inherited target
   // must not put the child back into it.
@@ -3150,7 +3193,7 @@ async function inheritParentWorktree(context, sessionId, info, readDirectory) {
     // directory. That is a placement decision, so the host confirms it with a
     // fresh read before the child is treated as placed.
     const located = await readDirectory(context, sessionId);
-    if (located === target) {
+    if (located === target && verify(target)) {
       // The child already occupies the parent's directory. The target and its
       // origin are recorded anyway, so a later external relocation of the child
       // can be reconciled, and the child is placed without being moved.
@@ -3161,7 +3204,7 @@ async function inheritParentWorktree(context, sessionId, info, readDirectory) {
     }
   }
   rememberWorktree(sessionId, target);
-  await moveSessionToWorktree(context, sessionId, target, info.directory);
+  await moveSessionToWorktree(context, sessionId, target, info.directory, verify);
   return target;
 }
 
@@ -4049,7 +4092,8 @@ function worktreeStrategyDefinition(options) {
       // this always degrades to the plain git worktree below — no directory
       // association is ever recorded without an owner.
       const acquired = await options.acquire(issueId, null, sourceDirectory, { isolate: true });
-      if (acquired && typeof acquired.path === "string" && acquired.path.length > 0) {
+      if (acquired && typeof acquired.path === "string" && acquired.path.length > 0 &&
+          (options.verifyDirectory || verifiedDirectory)(acquired.path)) {
         return { directory: acquired.path };
       }
       warn("phasegent: worktree acquire failed; falling back to a plain git worktree");
@@ -4081,6 +4125,7 @@ function worktreeStrategyDefinition(options) {
       for (const directory of directories || []) {
         if (!directory || typeof directory !== "object") continue;
         if (!directoryMatchesBinding(directory, binding)) continue;
+        if (!(options.verifyDirectory || verifiedDirectory)(directory.worktree_path)) continue;
         push(directory.worktree_path, "worktree");
       }
       return entries;
@@ -4111,6 +4156,7 @@ async function registerWorktreeStrategy(context, deps) {
     acquire: (deps && deps.acquire) || acquireWorktree,
     gitAdd: (deps && deps.gitAdd) || gitWorktreeAdd,
     readDirectories: (deps && deps.readDirectories) || readRepositoryDirectories,
+    verifyDirectory: (deps && deps.verifyDirectory) || verifiedDirectory,
   });
   return await transform((editor) => {
     editor.add(definition);

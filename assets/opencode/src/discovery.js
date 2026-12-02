@@ -27,6 +27,7 @@ import {
   verifiedBindingDirectory,
 } from "./binding.js";
 import { errorText, phasegentCallsDisabled, warn } from "./runtime.js";
+import { verifiedDirectory } from "./directory.js";
 import {
   forgetSessionWorktree,
   inheritedWorktree,
@@ -50,12 +51,16 @@ function isPlacementFailure(error) {
   return error instanceof Error && error.message.startsWith(PLACEMENT_ERROR_PREFIX);
 }
 
-export async function discoverWorktreeForSession(sessionId, cwd) {
+export async function discoverWorktreeForSession(sessionId, cwd, verify = verifiedDirectory) {
   if (phasegentCallsDisabled()) return null;
   try {
     if (!sessionId) return null;
     const known = worktreeForSession(sessionId);
-    if (known) return known;
+    if (known) {
+      if (verify(known)) return known;
+      forgetSessionWorktree(sessionId, known);
+      return null;
+    }
     const binding = await readBranchBinding(cwd);
     if (!binding) return null;
     // The directory list is scoped to the repository the session is currently
@@ -63,7 +68,7 @@ export async function discoverWorktreeForSession(sessionId, cwd) {
     // identity from the binding, never a matching number alone.
     const directories = await readRepositoryDirectories(cwd);
     if (!directories) return null;
-    const path = verifiedBindingDirectory(directories, binding, sessionId);
+    const path = verifiedBindingDirectory(directories, binding, sessionId, verify);
     if (!path) return null;
     // A target the host moved this session out of stays abandoned: the
     // relocation is authoritative and rediscovery must not resurrect it. The
@@ -106,6 +111,12 @@ function warnRefusedPlacement(sessionId, issueId) {
 // can exercise that order without the phasegent CLI.
 export async function ensureSessionWorktree(context, sessionId, deps) {
   if (!sessionId) return null;
+  const verify = (deps && deps.verifyDirectory) || verifiedDirectory;
+  const remembered = worktreeForSession(sessionId);
+  if (remembered && !verify(remembered)) {
+    forgetSessionWorktree(sessionId, remembered);
+    return null;
+  }
   // `PHASEGENT_WORKTREE_NO_DISCOVER` keeps the adapter inert: the exact
   // in-memory lookup is local, and no host read or auto-move follows,
   // because a move whose current location cannot be verified must never run.
@@ -129,27 +140,31 @@ export async function ensureSessionWorktree(context, sessionId, deps) {
     // child whose parent moved follows it.
     const info = await readInfo(context, sessionId);
     if (info && info.parentID) {
-      return await inheritParentWorktree(context, sessionId, info, readDirectory);
+      return await inheritParentWorktree(context, sessionId, info, readDirectory, verify);
     }
     const registered = worktreeForSession(sessionId);
     if (registered) {
       // Move-only placement: a move the host cannot perform fails the prompt.
-      await moveSessionToWorktree(context, sessionId, registered);
+      await moveSessionToWorktree(context, sessionId, registered, undefined, verify);
       return registered;
     }
     // The probes run where the session actually is: the plugin's own context
     // location and the cached session record are not the session's directory and
     // never decide where a session is placed.
     const cwd = await readDirectory(context, sessionId);
-    const discovered = await discover(sessionId, cwd);
+    const discovered = await discover(sessionId, cwd, verify);
     if (discovered) {
+      if (!verify(discovered)) {
+        forgetSessionWorktree(sessionId, discovered);
+        return null;
+      }
       if (targetAbandoned(sessionId, discovered)) {
         // The host moved this session out of that target, so the rediscovery
         // must not put it back.
         forgetSessionWorktree(sessionId, discovered);
         return null;
       }
-      await moveSessionToWorktree(context, sessionId, discovered);
+      await moveSessionToWorktree(context, sessionId, discovered, undefined, verify);
       return discovered;
     }
     const binding = await readBinding(cwd);
@@ -177,8 +192,8 @@ export async function ensureSessionWorktree(context, sessionId, deps) {
 // record, and the parent's own stale target is reconciled before the child
 // follows it. The child's target is registered here and its origin comes from
 // the authoritative read inside the move below.
-async function inheritParentWorktree(context, sessionId, info, readDirectory) {
-  const target = await inheritedWorktree(context, info.parentID, readDirectory);
+async function inheritParentWorktree(context, sessionId, info, readDirectory, verify) {
+  const target = await inheritedWorktree(context, info.parentID, readDirectory, verify);
   if (!target) return null;
   // The host moved this child out of that target before: the inherited target
   // must not put the child back into it.
@@ -188,7 +203,7 @@ async function inheritParentWorktree(context, sessionId, info, readDirectory) {
     // directory. That is a placement decision, so the host confirms it with a
     // fresh read before the child is treated as placed.
     const located = await readDirectory(context, sessionId);
-    if (located === target) {
+    if (located === target && verify(target)) {
       // The child already occupies the parent's directory. The target and its
       // origin are recorded anyway, so a later external relocation of the child
       // can be reconciled, and the child is placed without being moved.
@@ -199,6 +214,6 @@ async function inheritParentWorktree(context, sessionId, info, readDirectory) {
     }
   }
   rememberWorktree(sessionId, target);
-  await moveSessionToWorktree(context, sessionId, target, info.directory);
+  await moveSessionToWorktree(context, sessionId, target, info.directory, verify);
   return target;
 }

@@ -27,25 +27,40 @@ const {
   worktreeForSession,
   resetWorktrees,
   createRedirectHook,
-  createPromptHook,
+  createPromptHook: createPromptHookWithProbe,
   createManagedShellBridge,
   createShellEnvHook,
-  verifiedIssueDirectory,
-  verifiedBindingDirectory,
-  ensureSessionWorktree,
+  verifiedIssueDirectory: verifiedIssueDirectoryWithProbe,
+  verifiedBindingDirectory: verifiedBindingDirectoryWithProbe,
+  ensureSessionWorktree: ensureSessionWorktreeWithProbe,
   readSessionInfo,
   readAuthoritativeDirectory,
   reconcileSessionLocation,
-  inheritedWorktree,
+  inheritedWorktree: inheritedWorktreeWithProbe,
   acquireWorktree,
-  registerWorktreeStrategy,
-  worktreeStrategyDefinition,
+  registerWorktreeStrategy: registerWorktreeStrategyWithProbe,
+  worktreeStrategyDefinition: worktreeStrategyDefinitionWithProbe,
   registerAgentSkills,
   isProtocolAgent,
   withSkillPrefix,
 } = PhasegentWorktreePlugin.redirect;
 
 const WORKTREE = "/repo/.worktrees/issue-532";
+const verifyDirectory = () => true;
+const createPromptHook = (context, deps) =>
+  createPromptHookWithProbe(context, { ...deps, verifyDirectory });
+const ensureSessionWorktree = (context, sessionId, deps) =>
+  ensureSessionWorktreeWithProbe(context, sessionId, { ...deps, verifyDirectory });
+const inheritedWorktree = (context, parentId, readDirectory) =>
+  inheritedWorktreeWithProbe(context, parentId, readDirectory, verifyDirectory);
+const verifiedIssueDirectory = (directories, issueId, sessionId) =>
+  verifiedIssueDirectoryWithProbe(directories, issueId, sessionId, verifyDirectory);
+const verifiedBindingDirectory = (directories, binding, sessionId) =>
+  verifiedBindingDirectoryWithProbe(directories, binding, sessionId, verifyDirectory);
+const worktreeStrategyDefinition = (options) =>
+  worktreeStrategyDefinitionWithProbe({ ...options, verifyDirectory });
+const registerWorktreeStrategy = (context, deps) =>
+  registerWorktreeStrategyWithProbe(context, { ...deps, verifyDirectory });
 
 // The generated Windows role scope (issue #588 P2): a `$( … )` subexpression
 // that scopes `PHASEGENT_ROLE` to the CLI child, restores the previous value
@@ -1854,7 +1869,9 @@ describe("external relocation reconciliation (issue 1154 P1)", () => {
   });
 
   test("a superseded in-flight placement cannot move back to the old target", async () => {
-    const { moveSessionToWorktree } = await import("./src/session.js");
+    const { moveSessionToWorktree: moveWithProbe } = await import("./src/session.js");
+    const moveSessionToWorktree = (context, sessionId, directory) =>
+      moveWithProbe(context, sessionId, directory, undefined, verifyDirectory);
     let releaseOldRead;
     let signalOldRead;
     const oldReadStarted = new Promise((resolve) => { signalOldRead = resolve; });
@@ -1885,7 +1902,9 @@ describe("external relocation reconciliation (issue 1154 P1)", () => {
   });
 
   test("a new target waits for the in-flight host move of the old target", async () => {
-    const { moveSessionToWorktree } = await import("./src/session.js");
+    const { moveSessionToWorktree: moveWithProbe } = await import("./src/session.js");
+    const moveSessionToWorktree = (context, sessionId, directory) =>
+      moveWithProbe(context, sessionId, directory, undefined, verifyDirectory);
     let releaseOldMove;
     let signalOldMove;
     const oldMoveStarted = new Promise((resolve) => { signalOldMove = resolve; });
@@ -1924,7 +1943,9 @@ describe("external relocation reconciliation (issue 1154 P1)", () => {
   });
 
   test("equal-target suppression waits for an earlier dispatched move to finish", async () => {
-    const { moveSessionToWorktree } = await import("./src/session.js");
+    const { moveSessionToWorktree: moveWithProbe } = await import("./src/session.js");
+    const moveSessionToWorktree = (context, sessionId, directory) =>
+      moveWithProbe(context, sessionId, directory, undefined, verifyDirectory);
     let releaseOldMove;
     let signalOldMove;
     const oldMoveStarted = new Promise((resolve) => { signalOldMove = resolve; });
@@ -1954,7 +1975,9 @@ describe("external relocation reconciliation (issue 1154 P1)", () => {
   });
 
   test("the final host location follows the serialized request order", async () => {
-    const { moveSessionToWorktree } = await import("./src/session.js");
+    const { moveSessionToWorktree: moveWithProbe } = await import("./src/session.js");
+    const moveSessionToWorktree = (context, sessionId, directory) =>
+      moveWithProbe(context, sessionId, directory, undefined, verifyDirectory);
     let releaseOldMove;
     let signalOldMove;
     const oldMoveStarted = new Promise((resolve) => { signalOldMove = resolve; });
@@ -1990,7 +2013,9 @@ describe("external relocation reconciliation (issue 1154 P1)", () => {
   });
 
   test("a superseded attempt's rejection leaves the newer attempt intact", async () => {
-    const { moveSessionToWorktree } = await import("./src/session.js");
+    const { moveSessionToWorktree: moveWithProbe } = await import("./src/session.js");
+    const moveSessionToWorktree = (context, sessionId, directory) =>
+      moveWithProbe(context, sessionId, directory, undefined, verifyDirectory);
     let releaseOldMove;
     let signalOldMove;
     const oldMoveStarted = new Promise((resolve) => { signalOldMove = resolve; });

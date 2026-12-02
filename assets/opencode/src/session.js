@@ -18,6 +18,7 @@
 // session prompt hook, so no tool call is ever cancelled to move a session.
 
 import { errorText, placementDiagnostic } from "./runtime.js";
+import { verifiedDirectory } from "./directory.js";
 
 // Every error the placement itself raises starts with this prefix (issue 37):
 // `discovery.ensureSessionWorktree` rethrows exactly these past its guarded
@@ -271,13 +272,17 @@ export function forgetSessionWorktree(sessionId, _directory) {
 //
 // A parent the host cannot describe gives the child nothing at all: no cached
 // directory, no issue-directory discovery, and never a stale target.
-export async function inheritedWorktree(context, parentId, readDirectory) {
+export async function inheritedWorktree(context, parentId, readDirectory, verify = verifiedDirectory) {
   if (parentId === undefined || parentId === null) return null;
   const key = String(parentId);
-  const registered = sessionWorktrees.get(key);
+  let registered = sessionWorktrees.get(key);
+  if (registered && !verify(registered)) {
+    forgetSessionWorktree(parentId, registered);
+    registered = null;
+  }
   const read = readDirectory || readAuthoritativeDirectory;
   const directory = await read(context, parentId);
-  if (!directory) return null;
+  if (!directory || !verify(directory)) return null;
   if (!registered) return directory;
   if (directory === registered) {
     markConfirmed(parentId);
@@ -310,10 +315,14 @@ export async function inheritedWorktree(context, parentId, readDirectory) {
 // `context.location` and not the `currentDirectory` compatibility hint — is what
 // decides whether a move is needed. When the host cannot report it, a decided
 // placement is never guessed from plugin context.
-export async function moveSessionToWorktree(context, sessionId, directory, _currentDirectory) {
+export async function moveSessionToWorktree(context, sessionId, directory, _currentDirectory, verify = verifiedDirectory) {
   if (typeof directory !== "string" || directory.length === 0) return;
   if (sessionId === undefined || sessionId === null) return;
   const key = String(sessionId);
+  if (!verify(directory)) {
+    forgetSessionWorktree(sessionId, directory);
+    throw new Error(`${PLACEMENT_ERROR_PREFIX} unverified target for '${key}': ${directory}`);
+  }
   if (placedSessions.has(key)) return;
   if (!context) {
     throw new Error(
@@ -364,6 +373,10 @@ export async function moveSessionToWorktree(context, sessionId, directory, _curr
         `${PLACEMENT_ERROR_PREFIX} unverified for '${key}': the host could not report the ` +
           `current directory, so '${key}' cannot be moved to ${directory}`,
       );
+    }
+    if (!verify(directory)) {
+      forgetSessionWorktree(sessionId, directory);
+      throw new Error(`${PLACEMENT_ERROR_PREFIX} unverified target for '${key}': ${directory}`);
     }
     if (located === directory) {
       placedSessions.add(key); // the session already sits in the worktree
@@ -425,9 +438,13 @@ export async function moveSessionToWorktree(context, sessionId, directory, _curr
 
 // Exact-session reuse: a session's own registered worktree, or nothing. Never a
 // cross-session fallback.
-export async function reuseRememberedWorktree(context, sessionId) {
+export async function reuseRememberedWorktree(context, sessionId, verify = verifiedDirectory) {
   const known = worktreeForSession(sessionId);
   if (!known) return null;
-  await moveSessionToWorktree(context, sessionId, known);
+  if (!verify(known)) {
+    forgetSessionWorktree(sessionId, known);
+    return null;
+  }
+  await moveSessionToWorktree(context, sessionId, known, undefined, verify);
   return known;
 }
