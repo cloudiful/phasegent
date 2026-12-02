@@ -7,6 +7,7 @@
 // mutated (issue #588 phase 2).
 
 import { phasegentCommand, safeText, warn } from "./runtime.js";
+import { verifiedDirectory } from "./directory.js";
 
 // `worktree acquire` is orchestrator-only; the directory reads are
 // executor-scoped.
@@ -291,24 +292,24 @@ export function directoryMatchesBinding(directory, binding) {
   );
 }
 
-export function verifiedBindingDirectory(directories, binding, sessionId) {
+export function verifiedBindingDirectory(directories, binding, sessionId, verify = verifiedDirectory) {
   if (!Array.isArray(directories) || !validBinding(binding)) return null;
   const matches = directories.filter((directory) => directoryMatchesBinding(directory, binding));
   if (matches.length !== 1) return null;
   const directory = matches[0];
   const sessions = directory.sessions || [];
   if (sessions.length > 0 && !sessions.includes(sessionId)) return null;
-  return directory.worktree_path;
+  return verify(directory.worktree_path) ? directory.worktree_path : null;
 }
 
 // Number-only compatibility helper for callers that already proved the
 // repository. Placement itself uses `verifiedBindingDirectory`.
-export function verifiedIssueDirectory(directories, issueId, sessionId) {
+export function verifiedIssueDirectory(directories, issueId, sessionId, verify = verifiedDirectory) {
   if (!Array.isArray(directories)) return null;
   const matches = directories.filter((directory) => directoryAssociatesIssue(directory, issueId));
   if (matches.length !== 1) return null;
   const directory = matches[0];
   const sessions = directory.sessions || [];
   if (sessions.length > 0 && !sessions.includes(sessionId)) return null;
-  return directory.worktree_path;
+  return verify(directory.worktree_path) ? directory.worktree_path : null;
 }

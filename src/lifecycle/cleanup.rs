@@ -36,6 +36,8 @@ pub(crate) mod closure;
 pub(crate) mod context;
 #[path = "cleanup/guards.rs"]
 mod guards;
+#[path = "cleanup/reclaim.rs"]
+mod reclaim;
 #[path = "cleanup/sessions.rs"]
 pub(crate) mod sessions;
 #[path = "cleanup/target.rs"]
@@ -449,7 +451,20 @@ pub(crate) fn cleanup_closed_issue_worktrees_in_context(
         // point, while the close's own working directory may already be
         // a removed sibling by the time a later candidate is handled.
         match crate::worktree::worktree_remove(runner, &directory, &directory) {
-            Ok(()) => removed += 1,
+            Ok(()) => {
+                removed += 1;
+                if let Some(storage) = storage
+                    && let Err(reason) = reclaim::after_removal(storage, &context.identity, record)
+                {
+                    crate::cli::report_local_warnings(
+                        "worktree registration reclamation",
+                        Some(super::bounded(&format!(
+                            "physically removed worktree {}; registration reclamation incomplete: {reason}",
+                            record.worktree_path
+                        ))),
+                    );
+                }
+            }
             Err(error) => kept.push(kept_entry(
                 issue,
                 &format!(

@@ -13,7 +13,30 @@
 //! The directory record is attached by the CLI layer when the selector
 //! resolved one; the domain here stays storage-free.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
+
+pub(crate) fn path_absent(path: &Path) -> Result<bool, String> {
+    if !path.is_absolute()
+        || path
+            .components()
+            .any(|part| matches!(part, std::path::Component::ParentDir))
+    {
+        return Err("directory path is not an absolute normalized path".to_owned());
+    }
+    let mut current = PathBuf::new();
+    for component in path.components() {
+        current.push(component.as_os_str());
+        match std::fs::symlink_metadata(&current) {
+            Ok(metadata) if metadata.file_type().is_symlink() => {
+                return Err("directory path contains a symbolic link".to_owned());
+            }
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(true),
+            Err(_) => return Err("directory path could not be inspected".to_owned()),
+        }
+    }
+    Ok(false)
+}
 
 use crate::worktree::git::{
     checkout_git_dirs, current_branch_for, head_rev, is_clean, is_inside_work_tree,

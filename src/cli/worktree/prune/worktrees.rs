@@ -388,28 +388,7 @@ fn apply_closure(
     }
 }
 
-pub(super) fn path_absent(path: &Path) -> Result<bool, String> {
-    if !path.is_absolute()
-        || path
-            .components()
-            .any(|part| matches!(part, std::path::Component::ParentDir))
-    {
-        return Err("directory path is not an absolute normalized path".to_owned());
-    }
-    let mut current = PathBuf::new();
-    for component in path.components() {
-        current.push(component.as_os_str());
-        match std::fs::symlink_metadata(&current) {
-            Ok(metadata) if metadata.file_type().is_symlink() => {
-                return Err("directory path contains a symbolic link".to_owned());
-            }
-            Ok(_) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(true),
-            Err(_) => return Err("directory path could not be inspected".to_owned()),
-        }
-    }
-    Ok(false)
-}
+pub(super) use crate::worktree::probe::path_absent;
 
 fn same_path(left: &Path, right: &Path) -> bool {
     canonical_or_self(left) == canonical_or_self(right)
