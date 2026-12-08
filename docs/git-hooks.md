@@ -15,7 +15,11 @@ or replace the managed wrapper manually. Reinstallation alone does not repair a
 missing original.
 
 Hooks use durable local branch links (`issue bind`, one or more ids per call)
-with a branch-name fallback. Default, detached, and unbound branches are no-ops,
+with a branch-name fallback. That fallback is numeric-first only: `<type>/<id>` and
+`<type>/<id>-slug` prefixes after a `/` and bare positive numeric names infer an
+issue, while a trailing `-`/`_` number in a descriptive name (for example
+`feat/help-unify-447` or `chore/http-forgejo-origin-20261208`) infers nothing and
+requires an explicit `phasegent issue bind`. Default, detached, and unbound branches are no-ops,
 and hook calls require no credentials or role. A branch bound to several issues
 resolves as one deterministic set: `commit-msg` accepts references to any member
 and rejects references outside the set, and a number linked under more than one

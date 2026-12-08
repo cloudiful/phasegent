@@ -501,8 +501,8 @@ fn commit_msg(
         return Err(GitError::new(
             "conflict",
             format!(
-                "message references issue(s) {conflicts:?} but this branch is bound to issue(s) \
-                 {issue_ids:?}; fix the message or commit with --no-verify"
+                "message references issue(s) {conflicts:?} but this branch is associated with \
+                 issue(s) {issue_ids:?}; fix the message or commit with --no-verify"
             ),
         ));
     }
