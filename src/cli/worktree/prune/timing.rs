@@ -401,6 +401,12 @@ impl<'a> TimedOpenCodeApi<'a> {
 }
 
 impl OpenCodeApi for TimedOpenCodeApi<'_> {
+    fn refresh_repository_worktrees(&self, main_checkout: &Path) -> Result<(), ApiError> {
+        self.timing.measure_operation("host_inventory", || {
+            self.inner.refresh_repository_worktrees(main_checkout)
+        })
+    }
+
     fn session(&self, id: &str) -> Result<LocatedSession, ApiError> {
         self.timing
             .measure_operation(HOST_GET, || self.inner.session(id))

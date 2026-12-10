@@ -10,7 +10,7 @@ use std::collections::BTreeSet;
 use crate::infra::storage::Storage;
 use crate::lifecycle::AutoCleanupOutcome;
 use crate::lifecycle::CleanupMode;
-use crate::lifecycle::cleanup::candidate::{self, DirectOccupancy};
+use crate::lifecycle::cleanup::candidate;
 use crate::lifecycle::cleanup::{
     CleanupContext, associated_sessions, cleanup_closed_issue_worktrees_in_context,
 };
@@ -105,6 +105,11 @@ pub(super) fn run_sync_scopes(
     report.skipped_repos = skipped;
     let api = ProcessOpenCodeApi::new();
     for scope in scopes {
+        let surviving_main = std::cell::OnceCell::new();
+        let inventory = candidate::DeferredInventory {
+            api: &api,
+            pending: std::cell::RefCell::new(Vec::new()),
+        };
         let issues: BTreeSet<u64> = scope
             .records
             .iter()
@@ -169,13 +174,21 @@ pub(super) fn run_sync_scopes(
                     provider.role,
                     provider.context.clone(),
                 );
+                let main = surviving_main.get_or_init(|| {
+                    crate::lifecycle::cleanup::target::resolve_main_checkout(
+                        runner,
+                        &scope.repo_path,
+                        &scope.repo_identity,
+                    )
+                });
+                let cleanup_root = main.resolve().unwrap_or(&scope.repo_path);
                 let outcome = cleanup_closed_issue_worktrees_in_context(
                     runner,
-                    &DirectOccupancy(&api),
+                    &inventory,
                     CleanupMode::Sync,
                     Some(storage),
                     context,
-                    &scope.repo_path,
+                    cleanup_root,
                     issue,
                     None,
                     &closure,

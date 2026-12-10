@@ -36,6 +36,10 @@ use super::{guards, sessions};
 /// must re-evaluate a would-be-free verdict through the direct source
 /// before a directory is removed.
 pub(crate) trait OccupancyGuard {
+    fn refresh_repository_worktrees(&self, _main_checkout: &Path) -> Result<(), String> {
+        Err("this guard does not support worktree inventory refresh".to_owned())
+    }
+
     fn keep_reason(
         &self,
         mode: CleanupMode,
@@ -51,6 +55,12 @@ pub(crate) trait OccupancyGuard {
 pub(crate) struct DirectOccupancy<'a>(pub(crate) &'a dyn OpenCodeApi);
 
 impl OccupancyGuard for DirectOccupancy<'_> {
+    fn refresh_repository_worktrees(&self, main_checkout: &Path) -> Result<(), String> {
+        self.0
+            .refresh_repository_worktrees(main_checkout)
+            .map_err(|error| error.message)
+    }
+
     fn keep_reason(
         &self,
         mode: CleanupMode,
@@ -60,6 +70,48 @@ impl OccupancyGuard for DirectOccupancy<'_> {
         closing: Option<&str>,
     ) -> Option<String> {
         occupancy_reason(self.0, mode, target, directory, associated, closing)
+    }
+}
+
+pub(crate) struct DeferredInventory<'a> {
+    pub(crate) api: &'a dyn OpenCodeApi,
+    pub(crate) pending: std::cell::RefCell<Vec<std::path::PathBuf>>,
+}
+
+impl OccupancyGuard for DeferredInventory<'_> {
+    fn refresh_repository_worktrees(&self, main_checkout: &Path) -> Result<(), String> {
+        let mut pending = self.pending.borrow_mut();
+        if !pending
+            .iter()
+            .any(|path| crate::worktree::same_directory(path, main_checkout))
+        {
+            pending.push(main_checkout.to_path_buf());
+        }
+        Ok(())
+    }
+
+    fn keep_reason(
+        &self,
+        mode: CleanupMode,
+        target: &TargetResolver<'_>,
+        directory: &Path,
+        associated: &[String],
+        closing: Option<&str>,
+    ) -> Option<String> {
+        occupancy_reason(self.api, mode, target, directory, associated, closing)
+    }
+}
+
+impl Drop for DeferredInventory<'_> {
+    fn drop(&mut self) {
+        for main in self.pending.get_mut().drain(..) {
+            if let Err(error) = self.api.refresh_repository_worktrees(&main) {
+                crate::cli::report_local_warnings(
+                    "OpenCode worktree inventory",
+                    Some(crate::lifecycle::bounded(&error.message)),
+                );
+            }
+        }
     }
 }
 

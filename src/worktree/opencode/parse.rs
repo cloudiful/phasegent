@@ -17,6 +17,37 @@ use serde_json::Value;
 
 use super::api::{ApiError, LocatedSession, SessionPage};
 
+pub(super) fn project_for_directory(
+    body: &str,
+    directory: &std::path::Path,
+) -> Result<String, ApiError> {
+    let value: Value = serde_json::from_str(body)
+        .map_err(|error| ApiError::new("invalid project list", &error))?;
+    let projects = value
+        .as_array()
+        .ok_or_else(|| ApiError::plain("project list is not an array"))?;
+    let mut matched = None;
+    for project in projects {
+        let id = project
+            .get("id")
+            .and_then(Value::as_str)
+            .filter(|id| !id.trim().is_empty())
+            .ok_or_else(|| ApiError::plain("project has no valid id"))?;
+        let path = project
+            .get("canonical")
+            .and_then(Value::as_str)
+            .filter(|path| !path.trim().is_empty() && std::path::Path::new(path).is_absolute())
+            .ok_or_else(|| ApiError::plain("project has no absolute canonical path"))?;
+        if crate::worktree::same_directory(std::path::Path::new(path), directory) {
+            if matched.is_some() {
+                return Err(ApiError::plain("project directory match is ambiguous"));
+            }
+            matched = Some(id.to_owned());
+        }
+    }
+    matched.ok_or_else(|| ApiError::plain("no project matches the verified main checkout"))
+}
+
 /// Parse the body of a successful `session.get` response
 /// (`{"data": {..., "location": {"directory": "..."}}}`).
 pub(super) fn parse_session_get(body: &str) -> Result<LocatedSession, ApiError> {
