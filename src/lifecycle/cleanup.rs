@@ -328,6 +328,8 @@ pub(crate) fn cleanup_closed_issue_worktrees_in_context(
     // pass — and never at all for a pure CLI close, a reconciliation
     // pass, or a read-only report.
     let target = TargetResolver::new(repo_path, &context.identity);
+    let mut inventory_main = None;
+    let mut hosted_removed = false;
     let mut removed = 0u64;
     let mut kept: Vec<String> = Vec::new();
     // A provider-scoped pass only considers the closed issue's own
@@ -450,9 +452,17 @@ pub(crate) fn cleanup_closed_issue_worktrees_in_context(
         // Run the removal from inside the candidate: it exists at this
         // point, while the close's own working directory may already be
         // a removed sibling by the time a later candidate is handled.
+        if inventory_main.is_none() && matches!(mode, CleanupMode::Close | CleanupMode::Sync) {
+            inventory_main = Some(target::resolve_main_checkout(
+                runner,
+                repo_path,
+                &context.identity,
+            ));
+        }
         match crate::worktree::worktree_remove(runner, &directory, &directory) {
             Ok(()) => {
                 removed += 1;
+                hosted_removed |= !associated_sessions(&context.records, &directory).is_empty();
                 if let Some(storage) = storage
                     && let Err(reason) = reclaim::after_removal(storage, &context.identity, record)
                 {
@@ -473,6 +483,20 @@ pub(crate) fn cleanup_closed_issue_worktrees_in_context(
                 ),
                 &record.worktree_path,
             )),
+        }
+    }
+    if hosted_removed && matches!(mode, CleanupMode::Close | CleanupMode::Sync) {
+        let result = inventory_main
+            .as_ref()
+            .ok_or_else(|| "main checkout was not captured before removal".to_owned())
+            .and_then(|main| {
+                refresh_inventory_from_surviving_main(runner, guard, &context.identity, main)
+            });
+        if let Err(reason) = result {
+            crate::cli::report_local_warnings(
+                "OpenCode worktree inventory",
+                Some(super::bounded(&reason)),
+            );
         }
     }
     if removed == 0 && kept.is_empty() {
@@ -675,6 +699,21 @@ pub(crate) fn associated_sessions(records: &[DirectoryRecord], directory: &Path)
     ids.sort();
     ids.dedup();
     ids
+}
+
+fn refresh_inventory_from_surviving_main(
+    runner: &dyn crate::worktree::WorktreeRunner,
+    guard: &dyn candidate::OccupancyGuard,
+    identity: &str,
+    captured: &target::MoveTarget,
+) -> Result<(), String> {
+    let main = captured.resolve().map_err(str::to_owned)?;
+    let fresh = target::resolve_main_checkout(runner, main, identity);
+    let verified = fresh.resolve().map_err(str::to_owned)?;
+    if !same_directory(main, verified) {
+        return Err("the verified main checkout changed after removal".to_owned());
+    }
+    guard.refresh_repository_worktrees(verified)
 }
 
 fn kept_entry(issue: u64, reason: &str, directory: &str) -> String {

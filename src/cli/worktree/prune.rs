@@ -447,6 +447,21 @@ fn execute_prune_pass(
                 &timing,
             )
         };
+        if inventory_refresh_needed(dry_run, &worktree_summary.actions) {
+            let main =
+                crate::lifecycle::cleanup::target::resolve_main_checkout(&runner, &path, &identity);
+            let result = main.resolve().map_err(str::to_owned).and_then(|main| {
+                measured_api
+                    .refresh_repository_worktrees(main)
+                    .map_err(|error| error.message)
+            });
+            if let Err(reason) = result {
+                crate::cli::report_local_warnings(
+                    "OpenCode worktree inventory",
+                    Some(crate::lifecycle::bounded(&reason)),
+                );
+            }
+        }
         tally.finish_repository(skipped_reason.is_some());
         tally.set_stage(TallyStage::Complete);
         progress(&tally.render(mode));
@@ -480,6 +495,17 @@ fn execute_prune_pass(
         Some(diag_counts(&aggregate.totals, scanned_total)),
     );
     emit_prune(&aggregate, format, verbose, started)
+}
+
+fn inventory_refresh_needed(dry_run: bool, actions: &[PruneAction]) -> bool {
+    !dry_run
+        && actions.iter().any(|action| {
+            matches!(action.result.as_str(), "pruned" | "absent")
+                && action
+                    .sessions
+                    .iter()
+                    .any(|id| crate::worktree::opencode::is_opencode_session(id))
+        })
 }
 
 /// Write the end of one run. The event carries the safe aggregate counts and

@@ -1,6 +1,6 @@
 //! Injectable boundary over the OpenCode V2 session API (issue 747 P1).
 //!
-//! Four operations cover the whole cleanup contract, and nothing else is
+//! Session operations and worktree inventory reconciliation cover the cleanup contract; nothing else is
 //! reachable from this module:
 //!
 //! * [`OpenCodeApi::session`] — the authoritative directory the host
@@ -12,7 +12,7 @@
 //! * [`OpenCodeApi::list`] — one page of sessions for a directory. The
 //!   caller must follow `next_cursor` to exhaustion before treating the
 //!   result as occupancy evidence.
-//! * [`OpenCodeApi::move_session`] — the only mutating call. Accepting it
+//! * [`OpenCodeApi::move_session`] — the session-mutating call. Accepting it
 //!   is not proof that the session relocated, so the caller re-reads the
 //!   location afterwards.
 //! * [`OpenCodeApi::active_sessions`] — the foreground session drains the
@@ -126,6 +126,12 @@ pub(crate) trait OpenCodeApi {
     /// `POST /api/session/{id}/move`.
     fn move_session(&self, id: &str, directory: &Path) -> Result<(), ApiError>;
 
+    fn refresh_repository_worktrees(&self, _main_checkout: &Path) -> Result<(), ApiError> {
+        Err(ApiError::plain(
+            "this host does not support worktree inventory refresh",
+        ))
+    }
+
     /// `GET /api/session/active`: the ids of the foreground session drains the
     /// connected service currently owns. Ids absent from the answer are
     /// inactive. A host that does not implement the query — or any other host
@@ -222,6 +228,27 @@ impl OpenCodeApi for ProcessOpenCodeApi {
         // A 204 prints no body; only the exit status proves acceptance,
         // and acceptance is still not proof that the session relocated.
         check_status("session.move", output.status, &output.stdout).map(|_| ())
+    }
+
+    fn refresh_repository_worktrees(&self, main_checkout: &Path) -> Result<(), ApiError> {
+        if !main_checkout.is_absolute() || !main_checkout.is_dir() {
+            return Err(ApiError::plain(
+                "main checkout is not an existing absolute directory",
+            ));
+        }
+        let projects = self.get("project.list", &[])?;
+        let id = super::parse::project_for_directory(&projects, main_checkout)?;
+        let data = serde_json::json!({"projectID": id}).to_string();
+        let output = run_bounded(
+            &self.program,
+            &[
+                "api".to_owned(),
+                "worktree.refresh".to_owned(),
+                "--data".to_owned(),
+                data,
+            ],
+        )?;
+        check_status("worktree.refresh", output.status, &output.stdout).map(|_| ())
     }
 
     fn active_sessions(&self) -> Result<Vec<String>, ApiError> {
