@@ -1149,7 +1149,7 @@ impl IssueStateReader for ConfiguredIssueStateReader {
         }
         if !matches!(
             provider,
-            "forgejo" | "gitea" | "github" | "gitlab" | "local"
+            "forgejo" | "gitea" | "github" | "linear" | "gitlab" | "local"
         ) {
             // Validate the explicit selection only to surface a conflict; the
             // configured endpoint is never historical ownership proof.
@@ -1436,6 +1436,16 @@ fn scoped_instance(
             }
             Ok(trusted.api_base().to_owned())
         }
+        "linear" => {
+            context.validate_linear().map_err(provider_lookup_error)?;
+            crate::providers::linear::LinearConfig::pinned(
+                role,
+                crate::providers::linear::API,
+                project,
+            )
+            .map_err(provider_lookup_error)?;
+            Ok(crate::providers::linear::API.to_owned())
+        }
         "github" => {
             let config = crate::providers::github::GithubConfig::new(
                 context
@@ -1569,6 +1579,12 @@ fn scoped_provider(
                 .map_err(provider_lookup_error)?;
             ProviderDispatcher::gitea(role, config).map_err(provider_lookup_error)
         }
+        "linear" => ProviderDispatcher::linear(
+            role,
+            crate::providers::linear::LinearConfig::pinned(role, &instance, project)
+                .map_err(provider_lookup_error)?,
+        )
+        .map_err(provider_lookup_error),
         "github" => {
             let config = crate::providers::github::GithubConfig::new(&instance, project)
                 .map_err(provider_lookup_error)?;
@@ -1849,7 +1865,7 @@ impl IssueStateReader for TaskAwareIssueStateReader {
             (None, _) => {
                 if !matches!(
                     provider,
-                    "forgejo" | "gitea" | "github" | "gitlab" | "local"
+                    "forgejo" | "gitea" | "github" | "linear" | "gitlab" | "local"
                 ) {
                     // A sidecar with no instance cannot prove historical
                     // ownership through the configured endpoint. Validate the

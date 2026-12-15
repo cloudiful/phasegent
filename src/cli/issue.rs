@@ -469,6 +469,7 @@ pub(crate) fn execute_issue_with_caller(
                     // helpers live in `create_branch` so this arm stays
                     // dispatch-only.
                     create_branch::report_create_branch_links(&create_branch::CreateBranchLinks {
+                        role,
                         provider: &provider,
                         provider_kind,
                         issue_number: summary.number,
@@ -796,16 +797,12 @@ pub(crate) fn execute_issue_with_caller(
                     if let Some(scope) = scoped_release.as_ref() {
                         let closure = match &routed_task {
                             Some(_) => {
+                                let mut selection = route_context.clone();
+                                if provider_kind != ProviderKind::Linear {
+                                    selection.project_id = project_id.clone();
+                                }
                                 crate::cli::issue_closure::CurrentIssueClosure::new_task_aware(
-                                    &repo_path,
-                                    role,
-                                    crate::cli::provider_context::ProviderContext::from_parts(
-                                        explicit_provider,
-                                        api_base,
-                                        repository,
-                                        project_id.as_deref(),
-                                        close_status_id.as_deref(),
-                                    ),
+                                    &repo_path, role, selection,
                                 )
                             }
                             None => crate::cli::issue_closure::CurrentIssueClosure::new_scoped(

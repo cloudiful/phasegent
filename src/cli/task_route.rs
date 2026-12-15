@@ -180,6 +180,7 @@ pub(crate) fn resolve_timer_route(issue: u64) -> Result<TimerTaskRoute, Phasegen
     match key.provider() {
         "forgejo" => Err(PhasegentError::not_supported("forgejo", "time tracking")),
         "gitea" => Err(PhasegentError::not_supported("gitea", "time tracking")),
+        "linear" => Err(PhasegentError::not_supported("linear", "time tracking")),
         "github" => Err(PhasegentError::not_supported("github", "time tracking")),
         "gitlab" => Err(PhasegentError::not_supported("gitlab", "time tracking")),
         "local" => Ok(TimerTaskRoute::Local),
@@ -318,6 +319,9 @@ fn fields_match_context(
                 }
             }
         }
+        "linear" => {
+            context.validate_linear()?;
+        }
         "github" => {
             if context.project_id.is_some() || context.close_status_id.is_some() {
                 return Err(config_error(
@@ -410,10 +414,17 @@ pub(crate) fn resolve_single_number(
 /// `Ok(None)` means the repository holds no task for the number and the
 /// caller keeps the legacy path.
 pub(crate) fn resolve_number_task(
+    role: Role,
     context: &ProviderContext,
     number: u64,
 ) -> Result<Option<TaskBinding>, PhasegentError> {
-    resolve_number_binding(context, number)
+    let binding = resolve_number_binding(context, number)?;
+    if let Some(key) = binding.as_ref().map(TaskBinding::key)
+        && key.provider() == "linear"
+    {
+        crate::providers::linear::LinearConfig::pinned(role, key.instance(), key.project())?;
+    }
+    Ok(binding)
 }
 
 fn resolve_number_binding(
@@ -635,6 +646,11 @@ fn pinned_provider(
             ProviderDispatcher::gitea(role, GiteaConfig::new(key.instance(), key.project())?)
                 .map_err(Into::into)
         }
+        "linear" => ProviderDispatcher::linear(
+            role,
+            crate::providers::linear::LinearConfig::pinned(role, key.instance(), key.project())?,
+        )
+        .map_err(Into::into),
         "github" => {
             ProviderDispatcher::github(role, GithubConfig::new(key.instance(), key.project())?)
                 .map_err(Into::into)
@@ -768,6 +784,16 @@ fn key_from_provider(
             .map_err(PhasegentError::config)?;
             Ok(key)
         }
+        ProviderDispatcher::Linear(linear) => {
+            let key = TaskKey::new(
+                "linear",
+                linear.api_base(),
+                linear.team_id(),
+                &number.to_string(),
+            )
+            .map_err(PhasegentError::config)?;
+            Ok(key)
+        }
         ProviderDispatcher::Github(github) => {
             let key = TaskKey::new(
                 "github",
@@ -889,6 +915,13 @@ pub(crate) fn preflight_explicit_issue(
                 context.repository.as_deref(),
             )?;
             ProviderDispatcher::gitea(role, config)?
+        }
+        ProviderKind::Linear => {
+            context.validate_linear()?;
+            ProviderDispatcher::linear(
+                role,
+                crate::providers::linear::LinearConfig::resolve(role)?,
+            )?
         }
         ProviderKind::Github => {
             context.validate(role)?;

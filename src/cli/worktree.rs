@@ -182,7 +182,7 @@ pub(crate) fn execute_worktree_scoped(
     // complete raw-context validation below.
     let acquire_task = match &command {
         WorktreeCommand::Acquire { issue, .. } => {
-            match crate::cli::task_route::resolve_number_task(context, *issue) {
+            match crate::cli::task_route::resolve_number_task(credential, context, *issue) {
                 Ok(task) => task,
                 Err(error) => return crate::cli::provider_error(error),
             }
@@ -218,6 +218,7 @@ pub(crate) fn execute_worktree_scoped(
             isolate,
             no_sync: _,
         } => acquire::execute_acquire_scoped(
+            credential,
             issue,
             session.as_deref(),
             &format,

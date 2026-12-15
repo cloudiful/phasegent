@@ -21,11 +21,13 @@ pub(crate) struct ProviderContext {
     pub repository: Option<String>,
     pub project_id: Option<String>,
     pub close_status_id: Option<String>,
+    pub(crate) invocation_role: Option<Role>,
 }
 
 impl ProviderContext {
     pub(crate) fn from_invocation(invocation: &Invocation) -> Self {
         Self {
+            invocation_role: invocation.caller.credential_role(),
             provider: invocation.provider,
             api_base: invocation.api_base.clone(),
             repository: invocation.repository.clone(),
@@ -48,7 +50,17 @@ impl ProviderContext {
             repository: repository.map(str::to_owned),
             project_id: project_id.map(str::to_owned),
             close_status_id: close_status_id.map(str::to_owned),
+            invocation_role: None,
         }
+    }
+
+    pub(crate) fn validate_linear(&self) -> Result<(), PhasegentError> {
+        crate::providers::linear::validate_options(
+            self.api_base.as_deref(),
+            self.repository.as_deref(),
+            self.project_id.as_deref(),
+            self.close_status_id.as_deref(),
+        )
     }
 
     /// Validate the raw selection without credentials or HTTP: an explicit
@@ -57,6 +69,10 @@ impl ProviderContext {
     /// exactly like an explicit flag.
     pub(crate) fn validate(&self, role: Role) -> Result<(), PhasegentError> {
         let kind = crate::providers::config::resolve_kind(role, self.provider)?;
+        if kind == ProviderKind::Linear {
+            self.validate_linear()?;
+            crate::providers::linear::LinearConfig::resolve(role)?;
+        }
         if kind == ProviderKind::Forgejo
             && (self.project_id.is_some() || self.close_status_id.is_some())
         {
@@ -134,6 +150,12 @@ impl ProviderContext {
                     project: config.repository().to_owned(),
                 }))
             }
+            ProviderKind::Linear => Ok(Some(ResolvedScope {
+                provider: kind,
+                project: crate::providers::linear::LinearConfig::resolve(role)?
+                    .team_id()
+                    .to_owned(),
+            })),
             ProviderKind::Github => {
                 let config = crate::providers::github::GithubConfig::resolve(
                     role,
@@ -191,6 +213,7 @@ pub(crate) fn capabilities_for(kind: ProviderKind) -> ProviderCapabilities {
         ProviderKind::Local => crate::providers::local::LocalProvider::CAPABILITIES,
         ProviderKind::Forgejo => crate::providers::forgejo::ForgejoProvider::CAPABILITIES,
         ProviderKind::Gitea => crate::providers::gitea::GiteaProvider::CAPABILITIES,
+        ProviderKind::Linear => crate::providers::linear::LinearProvider::CAPABILITIES,
         ProviderKind::Github => crate::providers::github::GithubProvider::CAPABILITIES,
         ProviderKind::Gitlab => crate::providers::gitlab::GitlabProvider::CAPABILITIES,
     }

@@ -132,6 +132,15 @@ pub(crate) fn split_inline(arg: &str, option: &str) -> Option<String> {
     }
 }
 
+pub(crate) fn comment_id(
+    args: &[String],
+    operation: &str,
+) -> Result<crate::providers::api::CommentId, String> {
+    let raw = args.get(2).map(String::as_str).unwrap_or_default();
+    crate::providers::api::CommentId::try_from(raw)
+        .or_else(|_| positional_number(args, 2, operation).map(Into::into))
+}
+
 pub(crate) fn positional_number(
     args: &[String],
     index: usize,

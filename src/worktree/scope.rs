@@ -57,6 +57,9 @@ impl WorktreeScope {
                 "invalid Gitea task instance",
             ));
         }
+        if provider == "linear" && instance != crate::providers::linear::API {
+            return Err(WorktreeError::new("argument", "invalid Linear instance"));
+        }
         if provider == "github" && instance != crate::providers::github::API {
             return Err(WorktreeError::new(
                 "argument",
@@ -107,6 +110,9 @@ impl WorktreeScope {
                 "argument",
                 "Forgejo worktree project must be canonical owner/repo",
             ));
+        }
+        if provider == "linear" && !crate::providers::linear::uuid(project) {
+            return Err(WorktreeError::new("argument", "invalid Linear team UUID"));
         }
         if provider == "github"
             && !crate::providers::github::GithubConfig::new(crate::providers::github::API, project)

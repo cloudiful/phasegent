@@ -38,7 +38,7 @@ pub(crate) fn parse_comment(args: &[String]) -> Result<Command, String> {
             require_exact_positionals(args, 3, "comment get")?;
             Ok(Command::Comment(CommentCommand::Get {
                 issue: positional_number(args, 1, "comment get")?,
-                comment: positional_number(args, 2, "comment get")?.into(),
+                comment: super::parse_helpers::comment_id(args, "comment get")?,
             }))
         }
         "list" => {

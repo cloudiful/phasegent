@@ -337,6 +337,22 @@ pub fn save_gitea_auth(
     Ok(())
 }
 
+pub fn linear_key(role: Role, team: &str) -> Result<Option<String>, String> {
+    let model = read_model()?;
+    if model.role(role).and_then(|r| r.linear_team_id.as_deref()) != Some(team) {
+        return Err("Linear team changed".into());
+    }
+    Ok(model
+        .credential(role, "linear")
+        .map(|entry| entry.value.clone()))
+}
+
+pub fn linear_team_id(role: Role) -> Result<Option<String>, String> {
+    Ok(read_model()?
+        .role(role)
+        .and_then(|entry| entry.linear_team_id.clone()))
+}
+
 pub fn github_repository(role: Role) -> Result<Option<String>, String> {
     Ok(read_model()?
         .role(role)

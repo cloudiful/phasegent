@@ -307,6 +307,17 @@ pub(crate) fn parse_outcome_for_caller(
     let command = args.get(index).ok_or("a command is required")?;
     let rest = &args[index + 1..];
     let command = parse_command(command, rest).map_err(with_global_option_hint)?;
+    if let Some(kind) = provider {
+        match &command {
+            Command::Comment(super::CommentCommand::Get { comment, .. }) => {
+                comment.validate_for(kind, "comment get")?
+            }
+            Command::Record(super::RecordCommand::Get { record, .. }) => {
+                record.validate_for(kind, "record get")?
+            }
+            _ => {}
+        }
+    }
     // A legacy per-command format flag and an explicit global `--output` must
     // agree. The conflict is rejected here, at parse time, before any storage
     // or host work; an automatic `--output` defers to the legacy flag.

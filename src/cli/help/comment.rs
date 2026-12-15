@@ -42,7 +42,10 @@ pub(crate) fn print_comment_command_help(role: Option<Role>, command: &str) {
         }
     };
     if role.is_none_or(|role| role.allows(capability)) {
-        println!("{text}\n\n{}", capability.description());
+        println!(
+            "{text}\n\nLinear uses team issue numbers and lowercase UUID comment IDs. Comment scans are capped at 20 requests of 50 rows and fail rather than truncate. Creation requires the exact body and marker to survive readback.\n\n{}",
+            capability.description()
+        );
     } else {
         println!(
             "No command available for {}.",

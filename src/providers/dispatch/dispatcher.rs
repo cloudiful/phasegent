@@ -18,6 +18,7 @@ pub enum ProviderDispatcher {
     Local(LocalProvider),
     Forgejo(crate::providers::forgejo::ForgejoProvider),
     Gitea(crate::providers::gitea::GiteaProvider),
+    Linear(crate::providers::linear::LinearProvider),
     Github(crate::providers::github::GithubProvider),
     Gitlab(crate::providers::gitlab::GitlabProvider),
 }
@@ -45,6 +46,14 @@ impl ProviderDispatcher {
     ) -> Result<Self, PhasegentError> {
         Ok(Self::Gitea(
             crate::providers::gitea::GiteaProvider::for_role(config, role)?,
+        ))
+    }
+    pub fn linear(
+        role: crate::policy::Role,
+        config: crate::providers::linear::LinearConfig,
+    ) -> Result<Self, PhasegentError> {
+        Ok(Self::Linear(
+            crate::providers::linear::LinearProvider::for_role(config, role)?,
         ))
     }
     pub fn github(
@@ -76,6 +85,7 @@ impl ProviderDispatcher {
             Self::Local(_) => ProviderKind::Local,
             Self::Forgejo(_) => ProviderKind::Forgejo,
             Self::Gitea(_) => ProviderKind::Gitea,
+            Self::Linear(_) => ProviderKind::Linear,
             Self::Github(_) => ProviderKind::Github,
             Self::Gitlab(_) => ProviderKind::Gitlab,
         }

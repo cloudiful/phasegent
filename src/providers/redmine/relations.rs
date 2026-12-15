@@ -41,6 +41,9 @@ pub(crate) fn execute(
         ProviderDispatcher::Gitea(_) => {
             Err(PhasegentError::not_supported("gitea", "issue relations"))
         }
+        ProviderDispatcher::Linear(_) => {
+            Err(PhasegentError::not_supported("linear", "issue relations"))
+        }
         ProviderDispatcher::Github(_) => {
             Err(PhasegentError::not_supported("github", "issue relations"))
         }

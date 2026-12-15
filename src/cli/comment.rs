@@ -3,6 +3,32 @@ use crate::policy::{CallerContext, Capability, Role};
 use crate::providers::api::PhasegentError;
 use crate::providers::{IssueProvider, ProviderKind};
 
+pub(super) fn check_native_id(
+    role: Role,
+    context: &super::provider_context::ProviderContext,
+    issue: u64,
+    id: crate::providers::api::CommentId,
+    operation: &str,
+) -> Result<(), i32> {
+    if context.provider.is_some() || !id.is_uuid() {
+        return Ok(());
+    }
+    let kind = match super::task_route::resolve_number_task(role, context, issue)
+        .map_err(super::provider_error)?
+    {
+        Some(binding) => binding
+            .key()
+            .provider()
+            .parse()
+            .expect("validated task provider"),
+        None => {
+            crate::providers::config::resolve_kind(role, None).map_err(super::provider_error)?
+        }
+    };
+    id.validate_for(kind, operation)
+        .map_err(|message| super::usage_error(&message))
+}
+
 #[allow(dead_code)]
 pub(crate) fn execute_comment(
     role_value: Option<Role>,
@@ -101,6 +127,11 @@ pub(crate) fn execute_comment_with_caller(
         project_id,
         close_status_id,
     );
+    if let CommentCommand::Get { comment, .. } = &command
+        && let Err(code) = check_native_id(role, &route_context, number, *comment, "comment get")
+    {
+        return code;
+    }
     let routed = match super::task_route::resolve_single_number(role, &route_context, number) {
         Ok(route) => route,
         Err(error) => return super::provider_error(error),

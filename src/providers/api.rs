@@ -239,6 +239,25 @@ impl TryFrom<&str> for CommentId {
 }
 
 impl CommentId {
+    pub(crate) fn is_uuid(self) -> bool {
+        matches!(self.0, NativeId::Uuid(_))
+    }
+
+    pub(crate) fn validate_for(
+        self,
+        kind: super::ProviderKind,
+        operation: &str,
+    ) -> Result<(), String> {
+        match (kind, self.is_uuid()) {
+            (super::ProviderKind::Linear, true) if super::linear::uuid(&self.to_string()) => Ok(()),
+            (super::ProviderKind::Linear, _) => {
+                Err(format!("{operation} requires a lowercase Linear UUID"))
+            }
+            (_, true) => Err(format!("{operation} requires a numeric issue number")),
+            (_, false) => Ok(()),
+        }
+    }
+
     pub(super) fn numeric(self) -> Result<u64, PhasegentError> {
         match self.0 {
             NativeId::Number(id) => Ok(id),

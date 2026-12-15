@@ -97,6 +97,22 @@ pub fn setup_provider(
         )?;
         return Ok(serde_json::json!({"configured":true,"role":role.as_str(),"provider":provider}));
     }
+    if provider == "linear" {
+        crate::providers::linear::validate_options(
+            api_base.as_deref(),
+            repository.as_deref(),
+            None,
+            close_status_id.as_deref(),
+        )
+        .map_err(|e| e.to_string())?;
+        crate::providers::linear::LinearConfig::resolve(role).map_err(|e| e.to_string())?;
+        let key = read_credential("Linear personal API key", read_stdin)?;
+        if key.is_empty() || key.contains(char::is_whitespace) {
+            return Err("invalid Linear personal API key".into());
+        }
+        runtime::save_credential(role, provider, &key)?;
+        return Ok(serde_json::json!({"configured":true,"role":role.as_str(),"provider":provider}));
+    }
     if provider == "github" {
         if close_status_id.is_some() {
             return Err("--close-status-id requires the redmine provider".into());
