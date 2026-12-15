@@ -262,10 +262,7 @@ impl IssueProvider for ProviderDispatcher {
                 provider.list_comments(issue)?,
                 page,
             )),
-            Self::Github(provider) => Ok(crate::pagination::slice(
-                provider.list_comments(issue)?,
-                page,
-            )),
+            Self::Github(provider) => provider.list_comments_page(issue, page),
             Self::Gitlab(provider) => provider.list_comments_page(issue, page),
         }
     }

@@ -15,6 +15,8 @@ use serde_json::Value;
 pub struct GithubProvider {
     config: GithubConfig,
     client: Client,
+    scan_start: std::sync::OnceLock<std::time::Instant>,
+    comment_parent: std::sync::OnceLock<(u64, u64)>,
 }
 
 impl GithubProvider {
@@ -74,7 +76,33 @@ impl GithubProvider {
             .retry(reqwest::retry::never())
             .build()
             .map_err(|_| PhasegentError::config("cannot construct GitHub client"))?;
-        Ok(Self { config, client })
+        Ok(Self {
+            config,
+            client,
+            scan_start: Default::default(),
+            comment_parent: Default::default(),
+        })
+    }
+
+    fn remaining(&self, op: &str) -> Result<std::time::Duration, PhasegentError> {
+        let elapsed = self
+            .scan_start
+            .get_or_init(std::time::Instant::now)
+            .elapsed();
+        REQUEST_TIMEOUT
+            .checked_sub(elapsed)
+            .filter(|time| !time.is_zero())
+            .ok_or_else(|| PhasegentError::pagination(op, "GitHub scan deadline exceeded"))
+    }
+
+    fn scan_get(
+        &self,
+        request: RequestBuilder,
+        op: &str,
+    ) -> Result<(Value, HeaderMap), PhasegentError> {
+        let result = send(request.timeout(self.remaining(op)?), op, 200);
+        self.remaining(op)?;
+        result
     }
 
     fn issues_url(&self) -> String {
