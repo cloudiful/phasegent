@@ -17,8 +17,8 @@ use serde::Serialize;
 
 use crate::command::PluginCommand;
 use crate::plugin::{
-    InstallOutcome, PLUGIN_FILENAME, PluginError, PluginTargetStatus, UninstallOutcome,
-    inspect_target, install_at, resolve_global_dir, resolve_project_dir, status_global,
+    Host, InstallOutcome, PluginError, PluginTargetStatus, UninstallOutcome, inspect_host,
+    install_at, resolve_global_dir, resolve_pi_dir, resolve_project_dir, status_global,
     status_project, uninstall_at,
 };
 
@@ -130,56 +130,57 @@ pub(crate) fn execute_plugin(command: PluginCommand) -> i32 {
             project,
             force,
             path,
-        } => execute_install(project, force, path),
-        PluginCommand::Status { project, path } => execute_status(project, path),
-        PluginCommand::Uninstall { project, path } => execute_uninstall(project, path),
+        } => execute_install(Host::OpenCode, project, force, path),
+        PluginCommand::Status { project, path } => execute_status(Host::OpenCode, project, path),
+        PluginCommand::Uninstall { project, path } => {
+            execute_uninstall(Host::OpenCode, project, path)
+        }
+        PluginCommand::PiInstall { force, path } => execute_install(Host::Pi, false, force, path),
+        PluginCommand::PiStatus { path } => execute_status(Host::Pi, false, path),
+        PluginCommand::PiUninstall { path } => execute_uninstall(Host::Pi, false, path),
     }
 }
 
-fn execute_install(project: bool, force: bool, path: Option<String>) -> i32 {
+fn execute_install(host: Host, project: bool, force: bool, path: Option<String>) -> i32 {
     if let Some(dir) = path {
-        return install_explicit(&PathBuf::from(dir), force);
+        return install_explicit(host, Path::new(&dir), force);
     }
-    let dir = match selected_dir(project) {
+    let dir = match selected_dir(host, project) {
         Ok(dir) => dir,
         Err(error) => return super::structured_error(error.json(), 1),
     };
-    let envelope = match install_at(&dir, force) {
-        Ok(outcome) => InstallEnvelope::filled(&outcome),
-        Err(error) => {
-            let mut envelope = InstallEnvelope::filled(&InstallOutcome::default());
-            envelope.errors.push(error.to_string());
-            envelope
-        }
-    };
+    let envelope = install_envelope(host, &dir, force);
     let envelope = if project {
-        envelope.with_project(&dir.join(PLUGIN_FILENAME))
+        envelope.with_project(&dir.join(host.filename()))
     } else {
-        envelope.with_global(&dir.join(PLUGIN_FILENAME))
+        envelope.with_global(&dir.join(host.filename()))
     };
     super::print_json(&envelope)
 }
 
 /// `plugin install --path DIR`: one explicit directory, no project selector.
-fn install_explicit(dir: &Path, force: bool) -> i32 {
-    let target = dir.join(PLUGIN_FILENAME);
-    let envelope = match install_at(dir, force) {
+fn install_explicit(host: Host, dir: &Path, force: bool) -> i32 {
+    let target = dir.join(host.filename());
+    super::print_json(&install_envelope(host, dir, force).with_target(&target))
+}
+
+fn install_envelope(host: Host, dir: &Path, force: bool) -> InstallEnvelope {
+    match install_at(host, dir, force) {
         Ok(outcome) => InstallEnvelope::filled(&outcome),
         Err(error) => {
             let mut envelope = InstallEnvelope::filled(&InstallOutcome::default());
             envelope.errors.push(error.to_string());
             envelope
         }
-    };
-    super::print_json(&envelope.with_target(&target))
+    }
 }
 
-fn execute_status(project: bool, path: Option<String>) -> i32 {
+fn execute_status(host: Host, project: bool, path: Option<String>) -> i32 {
     if let Some(dir) = path {
         return super::print_json(&StatusEnvelope {
             global: None,
             project: None,
-            target: Some(inspect_target(Path::new(&dir))),
+            target: Some(inspect_host(host, Path::new(&dir))),
         });
     }
     if project {
@@ -190,7 +191,11 @@ fn execute_status(project: bool, path: Option<String>) -> i32 {
             target: None,
         });
     }
-    match status_global() {
+    let status = match host {
+        Host::Pi => resolve_pi_dir().map(|dir| inspect_host(host, &dir)),
+        Host::OpenCode => status_global(),
+    };
+    match status {
         Ok(status) => super::print_json(&StatusEnvelope {
             global: Some(status),
             project: None,
@@ -200,49 +205,45 @@ fn execute_status(project: bool, path: Option<String>) -> i32 {
     }
 }
 
-fn execute_uninstall(project: bool, path: Option<String>) -> i32 {
+fn execute_uninstall(host: Host, project: bool, path: Option<String>) -> i32 {
     if let Some(dir) = path {
-        return uninstall_explicit(&PathBuf::from(dir));
+        return uninstall_explicit(host, Path::new(&dir));
     }
-    let dir = match selected_dir(project) {
+    let dir = match selected_dir(host, project) {
         Ok(dir) => dir,
         Err(error) => return super::structured_error(error.json(), 1),
     };
-    let envelope = match uninstall_at(&dir) {
-        Ok(outcome) => UninstallEnvelope::filled(&outcome),
-        Err(error) => {
-            let mut envelope = UninstallEnvelope::filled(&UninstallOutcome::default());
-            envelope.errors.push(error.to_string());
-            envelope
-        }
-    };
+    let envelope = uninstall_envelope(host, &dir);
     let envelope = if project {
-        envelope.with_project(&dir.join(PLUGIN_FILENAME))
+        envelope.with_project(&dir.join(host.filename()))
     } else {
-        envelope.with_global(&dir.join(PLUGIN_FILENAME))
+        envelope.with_global(&dir.join(host.filename()))
     };
     super::print_json(&envelope)
 }
 
 /// `plugin uninstall --path DIR`: one explicit directory, no project selector.
-fn uninstall_explicit(dir: &Path) -> i32 {
-    let target = dir.join(PLUGIN_FILENAME);
-    let envelope = match uninstall_at(dir) {
+fn uninstall_explicit(host: Host, dir: &Path) -> i32 {
+    let target = dir.join(host.filename());
+    super::print_json(&uninstall_envelope(host, dir).with_target(&target))
+}
+
+fn uninstall_envelope(host: Host, dir: &Path) -> UninstallEnvelope {
+    match uninstall_at(host, dir) {
         Ok(outcome) => UninstallEnvelope::filled(&outcome),
         Err(error) => {
             let mut envelope = UninstallEnvelope::filled(&UninstallOutcome::default());
             envelope.errors.push(error.to_string());
             envelope
         }
-    };
-    super::print_json(&envelope.with_target(&target))
+    }
 }
 
-fn selected_dir(project: bool) -> Result<PathBuf, PluginError> {
-    if project {
-        Ok(resolve_project_dir(&current_dir()))
-    } else {
-        resolve_global_dir()
+fn selected_dir(host: Host, project: bool) -> Result<PathBuf, PluginError> {
+    match host {
+        Host::Pi => resolve_pi_dir(),
+        Host::OpenCode if project => Ok(resolve_project_dir(&current_dir())),
+        Host::OpenCode => resolve_global_dir(),
     }
 }
 

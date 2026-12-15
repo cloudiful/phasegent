@@ -59,7 +59,30 @@ use std::path::Path;
 
 mod paths;
 
+pub(crate) use paths::resolve_pi_dir;
 pub use paths::{resolve_global_dir, resolve_project_dir};
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Host {
+    OpenCode,
+    Pi,
+}
+
+impl Host {
+    pub(crate) fn filename(self) -> &'static str {
+        match self {
+            Self::OpenCode => PLUGIN_FILENAME,
+            Self::Pi => "phasegent.js",
+        }
+    }
+
+    pub(crate) fn bytes(self) -> &'static [u8] {
+        match self {
+            Self::OpenCode => embedded_adapter_bytes(),
+            Self::Pi => include_bytes!("../assets/pi/phasegent.js"),
+        }
+    }
+}
 
 /// Marker comment embedded at the top of every managed plugin file so
 /// later installs can recognise and update their own scripts without
@@ -158,12 +181,16 @@ impl std::error::Error for PluginError {}
 /// Foreign files (no marker) are refused unless `force` is true; in
 /// the forced case the foreign file is renamed to
 /// `<name>.phasegent-orig` before the managed file is written.
-pub fn install_at(dir: &Path, force: bool) -> Result<InstallOutcome, PluginError> {
-    ensure_dir(dir)?;
-    let target = dir.join(PLUGIN_FILENAME);
+pub fn install_at(host: Host, dir: &Path, force: bool) -> Result<InstallOutcome, PluginError> {
+    if host == Host::Pi {
+        paths::check_pi_dir(dir)?;
+    }
+    ensure_dir(dir, host)?;
+    let filename = host.filename();
+    let target = dir.join(filename);
     match std::fs::symlink_metadata(&target) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            write_managed(&target)?;
+            write_managed(host, &target, None)?;
             Ok(InstallOutcome {
                 installed: vec![target_label(&target)],
                 ..InstallOutcome::default()
@@ -192,7 +219,7 @@ pub fn install_at(dir: &Path, force: bool) -> Result<InstallOutcome, PluginError
                     ),
                 ));
             }
-            let current = read_managed(&target).map_err(|error| {
+            let current = read_managed(host, &target).map_err(|error| {
                 PluginError::new(
                     "filesystem",
                     format!(
@@ -202,13 +229,13 @@ pub fn install_at(dir: &Path, force: bool) -> Result<InstallOutcome, PluginError
                 )
             })?;
             if let Some(current) = current {
-                if current.as_slice() == ADAPTER_JS.as_bytes() {
+                if current.as_slice() == host.bytes() {
                     return Ok(InstallOutcome {
                         skipped: vec![target_label(&target)],
                         ..InstallOutcome::default()
                     });
                 }
-                write_managed(&target)?;
+                write_managed(host, &target, Some(&meta))?;
                 return Ok(InstallOutcome {
                     updated: vec![target_label(&target)],
                     ..InstallOutcome::default()
@@ -222,13 +249,14 @@ pub fn install_at(dir: &Path, force: bool) -> Result<InstallOutcome, PluginError
                          move it manually, or re-run with --force to rename the existing file to {}{}",
                         target.display(),
                         MANAGED_MARKER,
-                        PLUGIN_FILENAME,
+                        filename,
                         FOREIGN_BACKUP_SUFFIX,
                     ),
                 ));
             }
-            let backup_path = dir.join(format!("{PLUGIN_FILENAME}{FOREIGN_BACKUP_SUFFIX}"));
-            if backup_path.exists() {
+            let backup_path = dir.join(format!("{filename}{FOREIGN_BACKUP_SUFFIX}"));
+            if !matches!(backup_path.symlink_metadata(), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+            {
                 return Err(PluginError::new(
                     "conflict",
                     format!(
@@ -248,7 +276,7 @@ pub fn install_at(dir: &Path, force: bool) -> Result<InstallOutcome, PluginError
                     ),
                 )
             })?;
-            write_managed(&target)?;
+            write_managed(host, &target, Some(&meta))?;
             Ok(InstallOutcome {
                 installed: vec![target_label(&target)],
                 warnings: vec![format!(
@@ -277,8 +305,11 @@ pub fn status_project(cwd: &Path) -> PluginTargetStatus {
 /// Remove the managed file at `dir` only when it exists AND contains
 /// the marker. Foreign files are refused with a structured conflict
 /// error. Used by `plugin uninstall`.
-pub fn uninstall_at(dir: &Path) -> Result<UninstallOutcome, PluginError> {
-    let target = dir.join(PLUGIN_FILENAME);
+pub fn uninstall_at(host: Host, dir: &Path) -> Result<UninstallOutcome, PluginError> {
+    if host == Host::Pi {
+        paths::check_pi_dir(dir)?;
+    }
+    let target = dir.join(host.filename());
     match std::fs::symlink_metadata(&target) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(UninstallOutcome {
             warnings: vec![format!(
@@ -310,7 +341,7 @@ pub fn uninstall_at(dir: &Path) -> Result<UninstallOutcome, PluginError> {
                     ),
                 ));
             }
-            let current = read_managed(&target).map_err(|error| {
+            let current = read_managed(host, &target).map_err(|error| {
                 PluginError::new(
                     "filesystem",
                     format!("cannot read plugin file {}: {error}", target.display()),
@@ -340,7 +371,22 @@ pub fn uninstall_at(dir: &Path) -> Result<UninstallOutcome, PluginError> {
     }
 }
 
-fn ensure_dir(dir: &Path) -> Result<(), PluginError> {
+fn ensure_dir(dir: &Path, host: Host) -> Result<(), PluginError> {
+    if host == Host::Pi {
+        let mut builder = std::fs::DirBuilder::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            builder.mode(0o700);
+        }
+        builder.recursive(true).create(dir).map_err(|error| {
+            PluginError::new(
+                "filesystem",
+                format!("cannot create Pi directory {}: {error}", dir.display()),
+            )
+        })?;
+        return paths::check_pi_dir(dir);
+    }
     let existed = match std::fs::symlink_metadata(dir) {
         Ok(meta) if meta.is_dir() => true,
         Ok(_) => {
@@ -387,47 +433,50 @@ fn ensure_dir(dir: &Path) -> Result<(), PluginError> {
     Ok(())
 }
 
-fn write_managed(path: &Path) -> Result<(), PluginError> {
-    atomic_write(path, ADAPTER_JS.as_bytes(), Some(0o644))
-}
-
 /// Writes via a sibling temp file plus rename so readers never
 /// observe a partially written plugin file. Mirrors the atomic
 /// write helper in `hooks.rs` so the install contract stays uniform.
-fn atomic_write(path: &Path, bytes: &[u8], mode: Option<u32>) -> Result<(), PluginError> {
+fn write_managed(
+    host: Host,
+    path: &Path,
+    _previous: Option<&std::fs::Metadata>,
+) -> Result<(), PluginError> {
+    use std::io::Write;
+    let filename = host.filename();
     let dir = path.parent().unwrap_or_else(|| Path::new("."));
     let unique = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|value| value.as_nanos())
         .unwrap_or(0);
     let temp = dir.join(format!(
-        ".{PLUGIN_FILENAME}.phasegent-{}-{unique}.tmp",
+        ".{filename}.phasegent-{}-{unique}.tmp",
         std::process::id(),
     ));
-    std::fs::write(&temp, bytes).map_err(|error| {
-        PluginError::new(
-            "filesystem",
-            format!("cannot write {}: {error}", temp.display()),
-        )
-    })?;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
-        let resolved = mode.unwrap_or_else(|| {
-            std::fs::metadata(path)
-                .map(|meta| meta.permissions().mode())
-                .unwrap_or(0o644)
-        });
-        std::fs::set_permissions(&temp, std::fs::Permissions::from_mode(resolved)).map_err(
-            |error| {
-                PluginError::new(
-                    "filesystem",
-                    format!("cannot set permissions on {}: {error}", temp.display()),
-                )
-            },
-        )?;
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        options.mode(_previous.map_or(0o600, |meta| meta.permissions().mode() & 0o600));
     }
-    std::fs::rename(&temp, path).map_err(|error| {
+    let mut file = options.open(&temp).map_err(|error| {
+        PluginError::new(
+            "filesystem",
+            format!("cannot create {}: {error}", temp.display()),
+        )
+    })?;
+    let replace = || -> std::io::Result<()> {
+        file.write_all(host.bytes())?;
+        #[cfg(unix)]
+        if host == Host::OpenCode {
+            use std::os::unix::fs::PermissionsExt;
+            file.set_permissions(std::fs::Permissions::from_mode(0o644))?;
+        }
+        drop(file);
+        std::fs::rename(&temp, path)
+    };
+    replace().map_err(|error| {
+        let _ = std::fs::remove_file(&temp);
         PluginError::new(
             "filesystem",
             format!("cannot replace {}: {error}", path.display()),
@@ -440,11 +489,15 @@ fn atomic_write(path: &Path, bytes: &[u8], mode: Option<u32>) -> Result<(), Plug
 /// `pub(crate)` so `plugin status --path DIR` reports an explicit target
 /// through the same inspection primitive as the scoped slots.
 pub(crate) fn inspect_target(dir: &Path) -> PluginTargetStatus {
-    let path = dir.join(PLUGIN_FILENAME);
+    inspect_host(Host::OpenCode, dir)
+}
+
+pub(crate) fn inspect_host(host: Host, dir: &Path) -> PluginTargetStatus {
+    let path = dir.join(host.filename());
     let label = path.to_string_lossy().to_string();
     match std::fs::symlink_metadata(&path) {
         Ok(meta) if meta.is_file() => {
-            let managed = matches!(read_managed(&path), Ok(Some(_)));
+            let managed = matches!(read_managed(host, &path), Ok(Some(_)));
             let mtime = meta
                 .modified()
                 .ok()
@@ -488,7 +541,7 @@ pub(crate) fn owns_managed_copy(head: &[u8], marker: &[u8]) -> bool {
     matches!(head.strip_prefix(marker), Some(b"" | b"\n" | b"\r\n"))
 }
 
-pub(crate) fn read_managed(path: &Path) -> std::io::Result<Option<Vec<u8>>> {
+pub(crate) fn read_managed(host: Host, path: &Path) -> std::io::Result<Option<Vec<u8>>> {
     use std::io::Read;
 
     let mut file = std::fs::File::open(path)?;
@@ -503,7 +556,7 @@ pub(crate) fn read_managed(path: &Path) -> std::io::Result<Option<Vec<u8>>> {
     if !owns_managed_copy(&bytes, marker) {
         return Ok(None);
     }
-    let remaining = embedded_adapter_bytes().len() + 1 - bytes.len();
+    let remaining = host.bytes().len() + 1 - bytes.len();
     file.take(remaining as u64).read_to_end(&mut bytes)?;
     Ok(Some(bytes))
 }

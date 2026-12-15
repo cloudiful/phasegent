@@ -15,9 +15,11 @@ this one and load on demand.
   record and marker contracts, result shapes, worktree directory rules, and the
   human-operator-only `admin` boundary.
 - In OpenCode, read `references/opencode.md` next for native execution.
-  Host detection does not establish identity. On unsupported hosts never
+- In Pi, read `references/pi.md` next. Provider reads and separately
+  confirmed snapshot Explore do not select a session role.
+- Host detection does not establish identity. On unsupported hosts never
   simulate roles or bypass missing capabilities; stop dependent work.
-- Then read only your broker-confirmed role:
+- In OpenCode, then read only your broker-confirmed role:
   `references/orchestrator.md` — orchestrator ownership, delegation, delivery,
   PR, and issue-closure policy.
 - `references/executor.md` — one delegated phase.

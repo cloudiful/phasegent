@@ -188,6 +188,11 @@ pub(crate) fn verify() -> Result<Role, Denied> {
     }
     // A managed session must present its session id, and the broker echoes
     // it back, so a reply for another session can never be accepted.
+    if let Some(pi_session) = std::env::var_os(crate::policy::PI_SESSION_ENV)
+        && (pi_session.to_str() != Some(session.as_str()) || session.trim() != session)
+    {
+        return Err(Denied::SessionMismatch);
+    }
     let session = session.trim();
     if session.is_empty() {
         return Err(Denied::Missing);

@@ -17,6 +17,16 @@ pub enum PluginCommand {
         project: bool,
         path: Option<String>,
     },
+    PiInstall {
+        force: bool,
+        path: Option<String>,
+    },
+    PiStatus {
+        path: Option<String>,
+    },
+    PiUninstall {
+        path: Option<String>,
+    },
 }
 
 /// `skill` subcommands. `phasegent skill install` writes the single bundled

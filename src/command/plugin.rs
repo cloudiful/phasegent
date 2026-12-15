@@ -25,6 +25,7 @@
 
 use super::parse_helpers::{has_flag, optional_nonempty_option, validate_options};
 use super::{Command as RootCommand, HelpTopic, PluginCommand};
+use crate::plugin::Host;
 
 pub(crate) fn parse_plugin(args: &[String]) -> Result<RootCommand, String> {
     let name = args.first().map(String::as_str);
@@ -52,52 +53,88 @@ fn parse_install(args: &[String]) -> Result<RootCommand, String> {
     validate_options(
         args,
         0,
-        &["--path"],
+        &["--path", "--host"],
         &["--project", "--force"],
         "plugin install",
     )?;
     let project = has_flag(args, "--project");
     let force = has_flag(args, "--force");
-    let path = parse_explicit_path(args, project, "plugin install")?;
-    Ok(RootCommand::Plugin(PluginCommand::Install {
-        project,
-        force,
-        path,
+    let (host, path) = parse_target(args, project, "plugin install")?;
+    Ok(RootCommand::Plugin(match host {
+        Host::OpenCode => PluginCommand::Install {
+            project,
+            force,
+            path,
+        },
+        Host::Pi => PluginCommand::PiInstall { force, path },
     }))
 }
 
 fn parse_status(args: &[String]) -> Result<RootCommand, String> {
-    validate_options(args, 0, &["--path"], &["--project"], "plugin status")?;
+    validate_options(
+        args,
+        0,
+        &["--path", "--host"],
+        &["--project"],
+        "plugin status",
+    )?;
     let project = has_flag(args, "--project");
-    let path = parse_explicit_path(args, project, "plugin status")?;
-    Ok(RootCommand::Plugin(PluginCommand::Status { project, path }))
+    let (host, path) = parse_target(args, project, "plugin status")?;
+    Ok(RootCommand::Plugin(match host {
+        Host::OpenCode => PluginCommand::Status { project, path },
+        Host::Pi => PluginCommand::PiStatus { path },
+    }))
 }
 
 fn parse_uninstall(args: &[String]) -> Result<RootCommand, String> {
-    validate_options(args, 0, &["--path"], &["--project"], "plugin uninstall")?;
+    validate_options(
+        args,
+        0,
+        &["--path", "--host"],
+        &["--project"],
+        "plugin uninstall",
+    )?;
     let project = has_flag(args, "--project");
-    let path = parse_explicit_path(args, project, "plugin uninstall")?;
-    Ok(RootCommand::Plugin(PluginCommand::Uninstall {
-        project,
-        path,
+    let (host, path) = parse_target(args, project, "plugin uninstall")?;
+    Ok(RootCommand::Plugin(match host {
+        Host::OpenCode => PluginCommand::Uninstall { project, path },
+        Host::Pi => PluginCommand::PiUninstall { path },
     }))
 }
 
 /// Resolve `--path DIR` for a scope-bearing subcommand. The explicit
 /// directory replaces the project selector, so combining them is a parser
 /// error instead of an implicit precedence winner.
-fn parse_explicit_path(
+fn parse_target(
     args: &[String],
     project: bool,
     operation: &str,
-) -> Result<Option<String>, String> {
+) -> Result<(Host, Option<String>), String> {
+    if args
+        .iter()
+        .filter(|arg| *arg == "--host" || arg.starts_with("--host="))
+        .count()
+        > 1
+    {
+        return Err(format!("{operation}: duplicate --host"));
+    }
+    let host = match optional_nonempty_option(args, "--host", operation)?.as_deref() {
+        None | Some("opencode") => Host::OpenCode,
+        Some("pi") if project => {
+            return Err(format!(
+                "{operation} --host pi cannot be combined with --project"
+            ));
+        }
+        Some("pi") => Host::Pi,
+        Some(_) => return Err(format!("{operation} --host must be opencode or pi")),
+    };
     let path = optional_nonempty_option(args, "--path", operation)?;
     if path.is_some() && project {
         return Err(format!(
             "{operation} --path cannot be combined with --project"
         ));
     }
-    Ok(path)
+    Ok((host, path))
 }
 
 #[cfg(test)]

@@ -46,7 +46,13 @@ pub struct DoctorReport {
 #[derive(Debug, Serialize)]
 struct Integrations {
     opencode_plugin: Slots,
+    pi_extension: GlobalSlot,
     skill: Slots,
+}
+
+#[derive(Debug, Serialize)]
+struct GlobalSlot {
+    global: SlotStatus,
 }
 
 #[derive(Debug, Serialize)]
@@ -71,6 +77,9 @@ fn integrations() -> Integrations {
     };
     Integrations {
         opencode_plugin: slots(Artifact::Plugin),
+        pi_extension: GlobalSlot {
+            global: super::integration_warning::pi_global(),
+        },
         skill: slots(Artifact::Skill),
     }
 }

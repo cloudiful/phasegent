@@ -69,6 +69,43 @@ fn open_storage() -> Result<Storage, String> {
     Storage::open()
 }
 
+fn verified_pi(caller: CallerContext) -> bool {
+    matches!(caller, CallerContext::Agent(_))
+        && std::env::var_os(crate::policy::PI_SESSION_ENV).is_some()
+}
+
+fn pi_read_allowed(invocation: &command::Invocation) -> bool {
+    if matches!(invocation.command, Command::Help(_) | Command::Version) {
+        return true;
+    }
+    if invocation.caller != CallerContext::Agent(Role::Orchestrator)
+        || invocation.provider.is_some()
+        || invocation.api_base.is_some()
+        || invocation.repository.is_some()
+        || invocation.project_id.is_some()
+        || invocation.close_status_id.is_some()
+        || invocation.close_status_name.is_some()
+    {
+        return false;
+    }
+    const MAX_SAFE: u64 = (1 << 53) - 1;
+    match &invocation.command {
+        Command::Issue(IssueCommand::Get { number }) => (1..=MAX_SAFE).contains(number),
+        Command::Comment(command::CommentCommand::List {
+            issue,
+            page: Some(page),
+        })
+        | Command::Record(command::RecordCommand::List {
+            issue,
+            page: Some(page),
+            kind: None,
+            phase: None,
+            recon: None,
+        }) => (1..=MAX_SAFE).contains(issue) && page.page() as u64 <= MAX_SAFE,
+        _ => false,
+    }
+}
+
 fn execute(invocation: crate::command::Invocation) -> i32 {
     // The parsed command refines the scoped presentation: the authoritative
     // options, the human view, and the command label.
@@ -77,6 +114,15 @@ fn execute(invocation: crate::command::Invocation) -> i32 {
         context.view = crate::output::context::view_for(&invocation.command);
         context.label = crate::output::context::label_for(&invocation.command).to_owned();
     });
+    if verified_pi(invocation.caller) && !pi_read_allowed(&invocation) {
+        return structured_error(
+            serde_json::json!({
+                "kind": "permission",
+                "message": "Pi grants only dedicated issue, comment and record reads without provider overrides"
+            }),
+            3,
+        );
+    }
     // The freshness warning runs before any business or configuration work
     // and never changes the command outcome.
     integration_warning::warn_unless_suppressed(&invocation.command);

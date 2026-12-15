@@ -36,9 +36,15 @@ pub(crate) fn command_path(command: &Command) -> Option<Vec<&'static str>> {
         Command::Workflow(WorkflowCommand::Bootstrap { .. }) => &["admin", "workflow", "bootstrap"],
         Command::Hooks(HooksCommand::Install) => &["hooks", "install"],
         Command::Hooks(HooksCommand::Run { .. }) => &["hooks", "run"],
-        Command::Plugin(PluginCommand::Install { .. }) => &["plugin", "install"],
-        Command::Plugin(PluginCommand::Status { .. }) => &["plugin", "status"],
-        Command::Plugin(PluginCommand::Uninstall { .. }) => &["plugin", "uninstall"],
+        Command::Plugin(PluginCommand::Install { .. } | PluginCommand::PiInstall { .. }) => {
+            &["plugin", "install"]
+        }
+        Command::Plugin(PluginCommand::Status { .. } | PluginCommand::PiStatus { .. }) => {
+            &["plugin", "status"]
+        }
+        Command::Plugin(PluginCommand::Uninstall { .. } | PluginCommand::PiUninstall { .. }) => {
+            &["plugin", "uninstall"]
+        }
         Command::Skill(SkillCommand::Install { .. }) => &["skill", "install"],
         Command::Relation(command) => &["relation", relation_name(command)],
         Command::Timer(command) => &["timer", timer_name(command)],

@@ -59,13 +59,21 @@ pub(super) const OPS: &[CommandSpec] = &[
     ),
     group(
         "plugin",
-        "Managed OpenCode plugin installation",
+        "Managed OpenCode plugin or Pi extension installation",
         RoleAccess::Open,
         ProviderScope::Any,
         &[
-            leaf("install", "Install the OpenCode plugin", RoleAccess::Open),
+            leaf(
+                "install",
+                "Install the OpenCode plugin or Pi extension",
+                RoleAccess::Open,
+            ),
             leaf("status", "Report plugin state", RoleAccess::Open),
-            leaf("uninstall", "Remove the OpenCode plugin", RoleAccess::Open),
+            leaf(
+                "uninstall",
+                "Remove the OpenCode plugin or Pi extension",
+                RoleAccess::Open,
+            ),
         ],
     ),
     group(
