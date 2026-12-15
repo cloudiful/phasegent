@@ -192,7 +192,7 @@ pub fn install_at(dir: &Path, force: bool) -> Result<InstallOutcome, PluginError
                     ),
                 ));
             }
-            let current = std::fs::read(&target).map_err(|error| {
+            let current = read_managed(&target).map_err(|error| {
                 PluginError::new(
                     "filesystem",
                     format!(
@@ -201,7 +201,7 @@ pub fn install_at(dir: &Path, force: bool) -> Result<InstallOutcome, PluginError
                     ),
                 )
             })?;
-            if contains_marker(&current) {
+            if let Some(current) = current {
                 if current.as_slice() == ADAPTER_JS.as_bytes() {
                     return Ok(InstallOutcome {
                         skipped: vec![target_label(&target)],
@@ -218,8 +218,8 @@ pub fn install_at(dir: &Path, force: bool) -> Result<InstallOutcome, PluginError
                 return Err(PluginError::new(
                     "conflict",
                     format!(
-                        "refusing to replace {}: file exists without the {} marker; \
-                         move it manually, or re-run with --force to rename the existing file to {}.{}",
+                        "refusing to replace {}: first line is not exactly `{}`; \
+                         move it manually, or re-run with --force to rename the existing file to {}{}",
                         target.display(),
                         MANAGED_MARKER,
                         PLUGIN_FILENAME,
@@ -301,17 +301,26 @@ pub fn uninstall_at(dir: &Path) -> Result<UninstallOutcome, PluginError> {
                     ),
                 ));
             }
-            let current = std::fs::read(&target).map_err(|error| {
+            if !meta.is_file() {
+                return Err(PluginError::new(
+                    "conflict",
+                    format!(
+                        "refusing to remove {}: not a regular file",
+                        target.display()
+                    ),
+                ));
+            }
+            let current = read_managed(&target).map_err(|error| {
                 PluginError::new(
                     "filesystem",
                     format!("cannot read plugin file {}: {error}", target.display()),
                 )
             })?;
-            if !contains_marker(&current) {
+            if current.is_none() {
                 return Err(PluginError::new(
                     "conflict",
                     format!(
-                        "refusing to remove {}: file does not contain the {} marker; remove it manually",
+                        "refusing to remove {}: first line is not exactly `{}`; remove it manually",
                         target.display(),
                         MANAGED_MARKER
                     ),
@@ -435,9 +444,7 @@ pub(crate) fn inspect_target(dir: &Path) -> PluginTargetStatus {
     let label = path.to_string_lossy().to_string();
     match std::fs::symlink_metadata(&path) {
         Ok(meta) if meta.is_file() => {
-            let managed = std::fs::read(&path)
-                .map(|bytes| contains_marker(&bytes))
-                .unwrap_or(false);
+            let managed = matches!(read_managed(&path), Ok(Some(_)));
             let mtime = meta
                 .modified()
                 .ok()
@@ -473,10 +480,32 @@ pub(crate) fn managed_marker_bytes() -> &'static [u8] {
     MANAGED_MARKER.as_bytes()
 }
 
-fn contains_marker(bytes: &[u8]) -> bool {
-    bytes
-        .windows(MANAGED_MARKER.len())
-        .any(|window| window == MANAGED_MARKER.as_bytes())
+/// Whether the head of a file is exactly the managed marker.
+///
+/// Ownership is decided on the marker bytes alone, so a foreign body is never
+/// read past its marker.
+pub(crate) fn owns_managed_copy(head: &[u8], marker: &[u8]) -> bool {
+    matches!(head.strip_prefix(marker), Some(b"" | b"\n" | b"\r\n"))
+}
+
+pub(crate) fn read_managed(path: &Path) -> std::io::Result<Option<Vec<u8>>> {
+    use std::io::Read;
+
+    let mut file = std::fs::File::open(path)?;
+    let marker = managed_marker_bytes();
+    let mut bytes = Vec::new();
+    file.by_ref()
+        .take((marker.len() + 1) as u64)
+        .read_to_end(&mut bytes)?;
+    if bytes.strip_prefix(marker) == Some(b"\r") {
+        file.by_ref().take(1).read_to_end(&mut bytes)?;
+    }
+    if !owns_managed_copy(&bytes, marker) {
+        return Ok(None);
+    }
+    let remaining = embedded_adapter_bytes().len() + 1 - bytes.len();
+    file.take(remaining as u64).read_to_end(&mut bytes)?;
+    Ok(Some(bytes))
 }
 
 fn target_label(path: &Path) -> String {
