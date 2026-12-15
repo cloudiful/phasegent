@@ -6,7 +6,9 @@
 //! so one malformed header never hides the other records on an issue.
 //! Nothing here trusts a substring of a raw body.
 
-use crate::providers::api::{CommentOutput, InvalidRecordOutput, RecordErrorOutput, RecordOutput};
+use crate::providers::api::{
+    CommentId, CommentOutput, InvalidRecordOutput, RecordErrorOutput, RecordOutput,
+};
 use crate::record::header::{self, DecodedRecord};
 use crate::record::kind::RecordKind;
 use crate::record::spec::RecordSpec;
@@ -60,7 +62,7 @@ pub(crate) enum StoredEntry {
 /// key exists. An invalid entry is never record metadata.
 #[derive(Debug, Clone)]
 pub(crate) struct InvalidRecord {
-    pub(crate) id: u64,
+    pub(crate) id: CommentId,
     pub(crate) html_url: Option<String>,
     pub(crate) issue: u64,
     pub(crate) raw: String,
@@ -121,7 +123,7 @@ pub(crate) enum RecordListEntry {
 /// repeats raw comment content.
 #[derive(Debug, Default, Clone)]
 pub(crate) struct InvalidSummary {
-    ids: Vec<u64>,
+    ids: Vec<CommentId>,
     links: Vec<Option<String>>,
 }
 
@@ -150,7 +152,7 @@ impl InvalidSummary {
         let shown = count.min(SHOWN);
         let ids = self.ids[..shown]
             .iter()
-            .map(u64::to_string)
+            .map(CommentId::to_string)
             .collect::<Vec<_>>()
             .join(", ");
         let mut message = format!(
@@ -269,7 +271,7 @@ mod tests {
 
     fn comment(id: u64, body: Option<&str>) -> CommentOutput {
         CommentOutput {
-            id,
+            id: id.into(),
             html_url: Some(format!("http://example/issues/1#change-{id}")),
             marker: None,
             body: body.map(str::to_owned),
@@ -300,7 +302,7 @@ mod tests {
             panic!("the valid record must decode");
         };
         let record = &record.output;
-        assert_eq!(record.id, 2);
+        assert_eq!(record.id, 2.into());
         assert_eq!(record.body, "note");
         assert_eq!(record.issue, 1);
         assert_eq!(record.kind, "executor");
@@ -314,7 +316,7 @@ mod tests {
         let StoredEntry::Invalid(invalid) = &decoded[0] else {
             panic!("a malformed header must be an invalid entry");
         };
-        assert_eq!(invalid.id, 1);
+        assert_eq!(invalid.id, 1.into());
         assert_eq!(invalid.raw, "<!-- phasegent-record {");
         assert!(!invalid.message.is_empty());
         // An unterminated header owns no key.
@@ -389,7 +391,7 @@ mod tests {
         let collection = collect(entries, &RecordFilter::default());
         assert_eq!(collection.items.len(), 3);
         assert_eq!(collection.invalid.len(), 1);
-        assert_eq!(collection.invalid[0].id, 2);
+        assert_eq!(collection.invalid[0].id, 2.into());
         // The provider order is kept.
         let ids = collection
             .items
@@ -399,7 +401,7 @@ mod tests {
                 RecordListEntry::Invalid(invalid) => invalid.id,
             })
             .collect::<Vec<_>>();
-        assert_eq!(ids, vec![1, 2, 3]);
+        assert_eq!(ids, vec![1.into(), 2.into(), 3.into()]);
     }
 
     #[test]

@@ -36,7 +36,7 @@ impl GitlabProvider {
             .web_url
             .or_else(|| issue_url.map(|base| format!("{base}#note_{}", note.id)));
         Ok(CommentOutput {
-            id: note.id,
+            id: note.id.into(),
             html_url,
             marker: marker.map(str::to_owned),
             body: include_body.then_some(note.body),
@@ -111,7 +111,7 @@ impl GitlabProvider {
     ) -> Result<CommentOutput, PhasegentError> {
         self.issue_comments(issue)?
             .into_iter()
-            .find(|item| item.id == comment)
+            .find(|item| item.id == comment.into())
             .ok_or_else(|| {
                 PhasegentError::not_found(
                     "comment get",

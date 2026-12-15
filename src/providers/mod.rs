@@ -50,7 +50,11 @@ pub trait IssueProvider {
         body: &str,
         marker: &str,
     ) -> Result<CommentOutput, Self::Error>;
-    fn get_comment(&self, issue: u64, comment: u64) -> Result<CommentOutput, Self::Error>;
+    fn get_comment(
+        &self,
+        issue: u64,
+        comment: crate::providers::api::CommentId,
+    ) -> Result<CommentOutput, Self::Error>;
     fn find_marker(&self, issue: u64, marker: &str) -> Result<CommentOutput, Self::Error>;
     /// Full bodies of every comment/note on the issue, in provider
     /// order. Backs `comment list`: one approved read path so agents

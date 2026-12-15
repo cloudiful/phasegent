@@ -4,7 +4,7 @@ use crate::policy::Capability;
 use crate::providers::ProviderDispatcher;
 #[allow(unused_imports)]
 use crate::providers::api::{
-    CommentOutput, IssueSearchOptions, IssueSearchResult, IssueSummary, PhasegentError,
+    CommentId, CommentOutput, IssueSearchOptions, IssueSearchResult, IssueSummary, PhasegentError,
 };
 use crate::providers::local::LocalProvider;
 #[allow(unused_imports)]
@@ -60,8 +60,8 @@ impl IssueProvider for RedmineProvider {
         RedmineProvider::create_comment(self, issue, body, marker)
     }
 
-    fn get_comment(&self, issue: u64, comment: u64) -> Result<CommentOutput, Self::Error> {
-        RedmineProvider::get_comment(self, issue, comment)
+    fn get_comment(&self, issue: u64, comment: CommentId) -> Result<CommentOutput, Self::Error> {
+        RedmineProvider::get_comment(self, issue, comment.numeric()?)
     }
 
     fn find_marker(&self, issue: u64, marker: &str) -> Result<CommentOutput, Self::Error> {
@@ -175,12 +175,12 @@ impl IssueProvider for ProviderDispatcher {
         }
     }
 
-    fn get_comment(&self, issue: u64, comment: u64) -> Result<CommentOutput, Self::Error> {
+    fn get_comment(&self, issue: u64, comment: CommentId) -> Result<CommentOutput, Self::Error> {
         match self {
-            Self::Redmine(provider) => provider.get_comment(issue, comment),
-            Self::Local(provider) => provider.get_comment(issue, comment),
-            Self::Forgejo(provider) => provider.get_comment(issue, comment),
-            Self::Gitlab(provider) => provider.get_comment(issue, comment),
+            Self::Redmine(provider) => IssueProvider::get_comment(provider, issue, comment),
+            Self::Local(provider) => IssueProvider::get_comment(provider, issue, comment),
+            Self::Forgejo(provider) => IssueProvider::get_comment(provider, issue, comment),
+            Self::Gitlab(provider) => IssueProvider::get_comment(provider, issue, comment),
         }
     }
 
@@ -266,8 +266,8 @@ impl IssueProvider for LocalProvider {
         LocalProvider::create_comment(self, issue, body, marker)
     }
 
-    fn get_comment(&self, issue: u64, comment: u64) -> Result<CommentOutput, Self::Error> {
-        LocalProvider::get_comment(self, issue, comment)
+    fn get_comment(&self, issue: u64, comment: CommentId) -> Result<CommentOutput, Self::Error> {
+        LocalProvider::get_comment(self, issue, comment.numeric()?)
     }
 
     fn find_marker(&self, issue: u64, marker: &str) -> Result<CommentOutput, Self::Error> {

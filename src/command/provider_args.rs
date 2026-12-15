@@ -15,7 +15,7 @@ pub enum CommentCommand {
     },
     Get {
         issue: u64,
-        comment: u64,
+        comment: crate::providers::api::CommentId,
     },
     /// Paged comment bodies for an issue, in provider order. The approved
     /// bulk-read path; successive pages expose all notes without raw

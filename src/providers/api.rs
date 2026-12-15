@@ -205,9 +205,74 @@ pub struct IssueSummaryPage {
     pub has_more: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CommentId(NativeId);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NativeId {
+    Number(u64),
+    Uuid([u8; 36]),
+}
+
+impl From<u64> for CommentId {
+    fn from(value: u64) -> Self {
+        Self(NativeId::Number(value))
+    }
+}
+
+impl TryFrom<&str> for CommentId {
+    type Error = &'static str;
+
+    fn try_from(value: &str) -> Result<Self, Self::Error> {
+        let bytes: [u8; 36] = value.as_bytes().try_into().map_err(|_| "invalid UUID")?;
+        for (index, byte) in bytes.iter().enumerate() {
+            let valid = match index {
+                8 | 13 | 18 | 23 => *byte == b'-',
+                _ => byte.is_ascii_hexdigit(),
+            };
+            if !valid {
+                return Err("invalid UUID");
+            }
+        }
+        Ok(Self(NativeId::Uuid(bytes)))
+    }
+}
+
+impl CommentId {
+    pub(super) fn numeric(self) -> Result<u64, PhasegentError> {
+        match self.0 {
+            NativeId::Number(id) => Ok(id),
+            NativeId::Uuid(_) => Err(PhasegentError::Request {
+                operation: "comment get".into(),
+                message: "provider requires a numeric comment ID".into(),
+            }),
+        }
+    }
+}
+
+impl fmt::Display for CommentId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match &self.0 {
+            NativeId::Number(id) => id.fmt(f),
+            NativeId::Uuid(bytes) => {
+                f.write_str(std::str::from_utf8(bytes).map_err(|_| fmt::Error)?)
+            }
+        }
+    }
+}
+
+impl Serialize for CommentId {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self.0 {
+            NativeId::Number(id) => serializer.serialize_u64(id),
+            NativeId::Uuid(_) => serializer.collect_str(self),
+        }
+    }
+}
+
 #[derive(Debug, Serialize)]
 pub struct CommentOutput {
-    pub id: u64,
+    pub id: CommentId,
     pub html_url: Option<String>,
     pub marker: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -224,7 +289,7 @@ pub struct CommentOutput {
 /// the journal id on Redmine and the note id on the local store.
 #[derive(Debug, Serialize, Clone)]
 pub struct RecordOutput {
-    pub id: u64,
+    pub id: CommentId,
     pub html_url: Option<String>,
     pub issue: u64,
     pub kind: String,
@@ -258,7 +323,7 @@ pub struct RecordErrorOutput {
 #[derive(Debug, Serialize, Clone)]
 pub struct InvalidRecordOutput {
     pub status: &'static str,
-    pub id: u64,
+    pub id: CommentId,
     pub html_url: Option<String>,
     pub issue: u64,
     pub raw: String,
