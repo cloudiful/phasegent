@@ -1,9 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { confirmEdit, digest } from "./apply.js";
+import { applicationNotice, applyBatch, batchConfirmation, batchProposal, captureBatch, reviewEvidence } from "./batch.js";
 import { consent, visible } from "./consent.js";
 import { exploreTool } from "./explore.js";
 import { matches, session } from "./identity.js";
-import { prepareSnapshot } from "./snapshot.js";
+import { prepareSnapshot, validate as validatePaths } from "./snapshot.js";
+import { verifyWorktree } from "./worktree.js";
 
 function ensure(ok) {
   if (!ok) throw new Error("Phasegent delegation unavailable");
@@ -16,8 +18,14 @@ function validate(params) {
   const keys = Reflect.ownKeys(params);
   ensure(keys.includes("role"));
   if (params.role === "executor") {
-    ensure(keys.length === 3 && keys.includes("task") && keys.includes("files") && visible(params.task, 512) &&
-      Array.isArray(params.files) && params.files.length === 1 && visible(params.files[0], 240));
+    ensure(keys.includes("task") && keys.includes("files") && visible(params.task, 512) && Array.isArray(params.files));
+    if (params.files.length === 1) {
+      ensure(keys.length === 3 && visible(params.files[0], 240));
+    } else {
+      ensure(keys.length === 4 && keys.includes("issue") && Number.isSafeInteger(params.issue) && params.issue > 0 &&
+        params.files.length >= 2 && params.files.length <= 4);
+      validatePaths(params.files);
+    }
   } else {
     ensure(params.role === "reviewer" && keys.length === 2 && keys.includes("proposalId") &&
       typeof params.proposalId === "string" && new RegExp(handle).test(params.proposalId));
@@ -70,17 +78,35 @@ export function createDelegation(runChild, hostConflict) {
   function status(ctx) {
     refresh(ctx);
     const proposal = candidate ? `${candidate.proposalId} (${candidate.verdict ?? "unreviewed"}, advisory only)` : "none";
+    if (candidate?.actual) return `Delegation: ${pending?.role ?? "idle"}. Actual changes: ${proposal}. Review only; cannot apply again.`;
     const inspect = candidate?.verdict === "PASS" ? ` Inspect and confirm with /phasegent apply ${candidate.proposalId}.` : "";
     return `Delegation: ${pending?.role ?? "idle"}. Proposal: ${proposal}.${inspect}`;
   }
 
   async function apply(proposalId, ctx) {
-    if (!refresh(ctx) || pending || !candidate || candidate.proposalId !== proposalId || candidate.verdict !== "PASS") return false;
+    if (!refresh(ctx) || pending || !candidate || candidate.actual || candidate.proposalId !== proposalId || candidate.verdict !== "PASS") return false;
     const current = candidate;
     const controller = new AbortController();
     const signal = ctx.signal ? AbortSignal.any([controller.signal, ctx.signal]) : controller.signal;
     pending = { controller, role: "apply", owner: current.owner };
     try {
+      if (current.issue) {
+        candidate = undefined;
+        function check() {
+          ensure(refresh(ctx) && !signal.aborted && pending?.controller === controller);
+        }
+        const outcome = await applyBatch(ctx, current, signal, check);
+        if (outcome.actual) {
+          try {
+            check();
+            captureBatch(outcome.actual);
+            candidate = outcome.actual;
+          } catch {
+            outcome.state = "partial";
+          }
+        }
+        return applicationNotice(outcome, proposalId);
+      }
       const applied = await confirmEdit(ctx, current, signal, () => {
         ensure(refresh(ctx) && !signal.aborted && pending?.controller === controller &&
           candidate === current && current.verdict === "PASS");
@@ -95,7 +121,7 @@ export function createDelegation(runChild, hostConflict) {
     }
   }
 
-  async function execute({ role, task, files, proposalId }, toolSignal, ctx) {
+  async function execute({ role, task, files, proposalId, issue }, toolSignal, ctx) {
     ensure(refresh(ctx) && !pending);
     const scope = session(ctx);
     const model = ctx.model;
@@ -106,48 +132,78 @@ export function createDelegation(runChild, hostConflict) {
     const { provider, id, api } = model;
     const owner = { scope, model, registry, provider, id, api };
     const controller = new AbortController();
-    const { signal } = controller;
+    const review = role === "reviewer";
+    const target = review ? candidate : undefined;
+    if (review) {
+      ensure(target && target.proposalId === proposalId);
+      task = target.task;
+      issue = target.issue;
+      if (issue) target.verdict = undefined;
+    } else if (role !== "executor" || files.length === 1) {
+      issue = undefined;
+    }
+    const signal = issue && ctx.signal ? AbortSignal.any([controller.signal, ctx.signal]) : controller.signal;
     pending = { controller, role, owner };
-    let timer;
+    let timer, invalidate = false;
     try {
       toolSignal?.addEventListener("abort", cancel, { once: true });
       function check() {
-        ensure(pending?.controller === controller && refresh(ctx) && !signal.aborted && !toolSignal?.aborted);
+        ensure(pending?.controller === controller && refresh(ctx) && !signal.aborted && !toolSignal?.aborted &&
+          (!review || candidate === target));
       }
       check();
-      const review = role === "reviewer";
-      if (review) {
-        ensure(candidate && candidate.proposalId === proposalId);
-        task = candidate.task;
-      }
-      const plan = review ? candidate.plan : prepareSnapshot(scope.cwd, files, role === "explore" ? signal : undefined);
-      const message = confirmation(role, task, plan.files, scope.cwd, provider, id);
-      if (review) message.push(`Proposal: ${proposalId}`);
+      const plan = review ? target.plan : prepareSnapshot(scope.cwd, files, role === "explore" ? signal : undefined);
+      const message = issue ? batchConfirmation(issue, task, plan.files, owner, target) :
+        confirmation(role, task, plan.files, scope.cwd, provider, id);
+      if (review) message.push(`${issue ? "Handle" : "Proposal"}: ${proposalId}`);
       const title = role === "explore" ? "Phasegent Explore" : `Phasegent ${role}`;
       const accepted = await consent(ctx, title, message, signal);
       check();
       ensure(accepted === true);
       if (role === "executor") candidate = undefined;
+      invalidate = review && !!issue;
+      const batch = issue ? target ?? { plan, originals: plan.capture() } : undefined;
       function capture() {
+        if (batch) return captureBatch(batch);
         try {
           const snapshot = plan.capture();
-          if (review) ensure(digest(snapshot[0]) === candidate.digest);
+          if (review) ensure(digest(snapshot[0]) === target.digest);
           return snapshot;
         } catch {
           if (review) candidate = undefined;
           throw new Error("Snapshot unavailable");
         }
       }
-      const snapshot = capture();
-      const input = review ? [{ ...snapshot[0], proposal: candidate.proposal }] : snapshot;
+      const facts = batch && await verifyWorktree(ctx, issue, batch.originals, signal, check, batch.facts);
       check();
+      const snapshot = capture();
+      const input = !review ? snapshot : batch ? reviewEvidence(batch, snapshot) :
+        [{ ...snapshot[0], proposal: target.proposal }];
+      function childCheck() {
+        check();
+        if (batch) captureBatch(batch);
+      }
       timer = setTimeout(cancel, 60000);
-      const answer = await runChild({ model, registry, role, question: task, files: input, signal, check });
+      const answer = await runChild({ model, registry, role, question: task, files: input, signal, check: childCheck });
+      clearTimeout(timer);
       check();
       if (role === "explore") return result({ untrustedExploreEvidence: answer });
+      if (batch) {
+        await verifyWorktree(ctx, issue, batch.originals, signal, check, facts);
+        check();
+        captureBatch(batch);
+        if (!review) {
+          candidate = { owner, plan, task, issue, facts, originals: batch.originals, proposalId: randomUUID(),
+            ...batchProposal(batch.originals, answer) };
+          return result({ untrustedProposal: { proposalId: candidate.proposalId, issue, paths: plan.files,
+            summary: `${plan.files.length} proposed replacements in memory; not applied or reviewed.` } });
+        }
+        target.verdict = answer.verdict;
+        return result({ untrustedAdvisoryReview: { evidence: target.actual ? "actual" : "proposal", ...answer } });
+      }
       if (review) {
         capture();
-        candidate.verdict = answer.verdict;
+        target.verdict = answer.verdict;
         return result({ untrustedAdvisoryReview: answer });
       }
       const original = digest(snapshot[0]);
@@ -156,6 +212,7 @@ export function createDelegation(runChild, hostConflict) {
       return result({ untrustedProposal: { proposalId: candidate.proposalId, path: answer.path,
         summary: "One proposed replacement in memory; not applied or reviewed." } });
     } catch {
+      if (invalidate && candidate === target) candidate = undefined;
       const name = role === "explore" ? "Explore" : "delegation";
       throw new Error(`Phasegent ${name} ${signal.aborted || toolSignal?.aborted ? "cancelled" : "unavailable or declined"}`);
     } finally {
@@ -168,13 +225,14 @@ export function createDelegation(runChild, hostConflict) {
   const delegate = {
     name: "phasegent_delegate",
     label: "Phasegent Delegate",
-    description: "Request a tool-free executor proposal for one file (task, files) or independent advisory reviewer assessment (proposalId only). Fresh confirmation and possible cost each time. Untrusted results; no edits or trusted verdicts.",
+    description: "Tool-free executor proposal: task and files for one file; add issue for 2–4 files in its locked Pi checkout. Independent advisory reviewer: proposalId only, for proposed edits or actual changes after batch application. Fresh approval and possible cost each time. No writes or trusted verdicts.",
     parameters: {
       type: "object", additionalProperties: false, required: ["role"],
       properties: {
         role: { type: "string", enum: ["executor", "reviewer"] },
         task: { type: "string", minLength: 1, maxLength: 512 },
-        files: { type: "array", minItems: 1, maxItems: 1, items: { type: "string", minLength: 1, maxLength: 240 } },
+        files: { type: "array", minItems: 1, maxItems: 4, uniqueItems: true, items: { type: "string", minLength: 1, maxLength: 240 } },
+        issue: { type: "integer", minimum: 1, maximum: Number.MAX_SAFE_INTEGER },
         proposalId: { type: "string", pattern: handle },
       },
     },

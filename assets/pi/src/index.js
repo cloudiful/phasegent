@@ -45,6 +45,10 @@ export default function phasegent(pi) {
         return;
       } else if (action.startsWith("apply ")) {
         const applied = await delegation.apply(action.slice(6), ctx);
+        if (applied?.message) {
+          ctx.ui.notify(applied.message, applied.level);
+          return;
+        }
         ctx.ui.notify(applied ? "Proposal applied to one file." : "Application declined or unavailable. Check /phasegent status.",
           applied ? "info" : "warning");
         return;

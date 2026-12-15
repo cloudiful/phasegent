@@ -105,26 +105,49 @@ inference times out after 60 seconds.
 - **Explore:** call `phasegent_explore` with a question and 1–8 paths, e.g.
   `{"question":"Where is the input validated?","files":["src/main.rs"]}`.
   The parent receives `untrustedExploreEvidence` as plain text.
-- **Propose:** call `phasegent_delegate` with exactly one file, e.g.
+- **One-file proposal:** call `phasegent_delegate` without an issue, e.g.
   `{"role":"executor","task":"Reject an empty name","files":["src/main.rs"]}`.
-  The child proposes one literal replacement of a unique nonempty substring.
-  The parent receives `untrustedProposal` with `proposalId`, path and summary,
-  not the replacement. Nothing is written.
+  This does not require an isolated checkout.
+- **Batch proposal:** only in the locked checkout described below, call
+  `phasegent_delegate` with the task's positive safe integer `issue` and
+  exactly 2–4 approved paths, e.g.
+  `{"role":"executor","issue":94,"task":"Rename the parameter and its use","files":["src/lib.rs","src/main.rs"]}`.
+  Do not split a batch into single-file calls to bypass scope checks.
+  Both forms propose one literal replacement of a unique nonempty substring
+  per file. The parent receives `untrustedProposal` with `proposalId`, path
+  (or issue and paths) and summary, not the edits. Nothing is written.
 - **Review:** call `phasegent_delegate` separately with only
   `{"role":"reviewer","proposalId":"<returned UUID>"}`. Use the exact handle.
-  The reviewer receives the original task, unchanged file and proposed edit,
-  not a prior verdict. `untrustedAdvisoryReview` returns `PASS` or `FAIL` in
+  An independent child receives the original task, full unchanged files and
+  proposed edits, not a prior verdict. For batches, `evidence` is `proposal`.
+  `untrustedAdvisoryReview` returns `PASS` or `FAIL` in
   `verdict` and a `findings` array. Findings may reveal file contents to the
   parent. A PASS is advisory, never approval or a tracked review verdict.
+
+## Batch scope
+
+Start a persisted primary Pi TUI manually at the physical root returned by
+`/phasegent isolate <issue>`. Keep the native lock, task registration and
+attached branch intact. The same trusted CLI, Git and host restrictions as
+isolation apply. The worktree separates files; it is **not a sandbox**.
+Use only the task and ordered paths the user authorized. Local verification
+reads the existing SQLite registry; SQLite may touch WAL sidecars.
+
+Each original must be a tracked regular file with identical bytes in the
+working tree, `HEAD` and stage-0 index, with matching Git modes in `HEAD`
+and the index. No line-ending or filter conversion is applied. Task, branch,
+commit, directory and original blobs stay pinned through review and application.
+This says nothing about unrelated paths or repository-wide cleanliness.
 
 ## Inspect and apply
 
 `/phasegent status` shows active work, the latest in-memory handle and review
-state. Only one operation runs at a time. `/phasegent cancel` stops pending
-work; `/phasegent revoke` also clears the proposal and provider access.
-Neither recalls data already sent. A replacement proposal, session, model or
-working directory change, reload or shutdown invalidates the handle. If the
-file or its identity changes, start again with a fresh proposal and review.
+state. Only one delegation or application runs at a time. `/phasegent cancel`
+requests cancellation of pending work; `/phasegent revoke` also clears the
+handle and provider access. Neither recalls data or undoes writes. A new
+proposal, session, model or working directory, reload or shutdown invalidates
+the handle. If a file or its identity changes before application, start again
+with a fresh proposal and review.
 
 Only after PASS can the user run `/phasegent apply <proposalId>` in the same
 prepared workspace to inspect the edit. The command alone never authorizes
@@ -132,8 +155,13 @@ writing. A fresh confirmation shows the directory, path, line and column,
 and exact JSON-escaped before and after text. Never self-approve. Decline if
 anything is unclear. The full edit must fit the stable terminal overlay.
 
-Approval replaces that one existing file by atomic rename in its directory
-and consumes the proposal. The file must be regular, single-link, owned by
+A single-file approval replaces the file and consumes the proposal. A new
+batch review attempt clears the previous PASS. Batch application requires
+separate approval of **every** edit before any write. Declining even the
+last one writes nothing. Each batch attempt consumes write permission.
+
+Each replacement uses an atomic rename in its directory. The whole batch
+is **not** atomic. Each file must be regular, single-link, owned by
 the current user and group, owner-writable, without special bits or world
 write access. Unsafe parent directories are rejected. Unix mode is preserved.
 Application requires a compatible trusted Phasegent CLI outside the workspace
@@ -141,7 +169,20 @@ for local metadata checks. ACLs or extended attributes on the original or
 staged file, or an unavailable check, block the edit. Snapshot questions,
 proposals and reviews do not require this CLI check.
 Stop other writers first. Identity and content checks cannot isolate against
-concurrent changes in the final rename interval.
+concurrent changes in the final rename interval. For a partial or uncertain
+result, note the reported written paths and inspect all approved files
+manually. There is no automatic rollback. Do not retry.
+
+## Review actual batch changes
+
+Only after verified batch success, reuse the **same** handle with
+`phasegent_delegate` and `{"role":"reviewer","proposalId":"<returned UUID>"}`.
+Fresh consent sends the full original and current on-disk contents to a new
+child, not the proposal. The extension rechecks the original Git evidence
+and requires the same post-write file identities and exact expected bytes.
+Look for `evidence: "actual"` in `untrustedAdvisoryReview`. The handle is
+review-only even on PASS. No automatic review, arbitrary checks, commits or
+delivery follow. Stop if evidence is stale or the handle is unavailable.
 
 ## Limits
 

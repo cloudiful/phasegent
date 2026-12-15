@@ -938,6 +938,30 @@ pub fn records_for_issue(
     Ok(records)
 }
 
+pub(crate) fn pi_record(storage: &Storage, identity: &str, cwd: &Path) -> Option<DirectoryRecord> {
+    let connection = &storage.connection;
+    if !registry_present(connection).ok()?
+        || (storage.table_exists("worktree_leases").ok()?
+            && read_legacy(connection, Some(identity))
+                .ok()?
+                .iter()
+                .any(|record| record.canonical_path() == cwd))
+    {
+        return None;
+    }
+    let mut records = read_registry(connection, Some(identity))
+        .ok()?
+        .into_iter()
+        .filter(|record| record.canonical_path() == cwd);
+    let record = records.next()?;
+    (records.next().is_none()
+        && record.worktree_path == cwd.to_str()?
+        && record.repo_identity == identity
+        && record.directory_id == stable_directory_id(identity, &record.worktree_path)
+        && record.legacy_issues.is_empty())
+    .then_some(record)
+}
+
 pub fn record_for_path(
     storage: &Storage,
     identity: &str,

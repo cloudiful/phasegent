@@ -4,15 +4,51 @@ function ensure(ok) {
   if (!ok) throw new Error("Invalid Phasegent child contract");
 }
 
+function shape(value, keys) {
+  return value && typeof value === "object" && !Array.isArray(value) &&
+    Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key));
+}
+
+function checkEdit(file, edit) {
+  ensure(shape(edit, ["path", "before", "after"]));
+  applyProposal(file, edit);
+}
+
+function checkFiles(files, evidence) {
+  ensure(Array.isArray(files) && files.length >= 1 && files.length <= 4);
+  const paths = new Set();
+  for (const file of files) {
+    ensure(shape(file, evidence ? ["path", "text", evidence] : ["path", "text"]) &&
+      plain(file.path, 240) && file.path.length && !/[\n\t]/.test(file.path) && !paths.has(file.path) &&
+      plain(file.text, 32 * 1024));
+    paths.add(file.path);
+    if (evidence === "proposal") checkEdit(file, file.proposal);
+    if (evidence === "originalText") ensure(plain(file.originalText, 32 * 1024));
+  }
+}
+
 export function rolePrompt(role, files) {
   switch (role) {
     case "explore":
       return boundary + "Answer concisely in plain text and cite paths.";
     case "executor":
-      ensure(Array.isArray(files) && files.length === 1 && files[0]?.path && typeof files[0].text === "string");
+      if (files?.length !== 1) {
+        checkFiles(files);
+        return boundary + 'Return only JSON {"edits":[{"path":"exact file path","before":"unique nonempty exact substring","after":"different literal replacement"}]}. Include exactly one edit per supplied file in input order, no extra keys. Keep the entire answer within 8192 UTF-8 bytes.';
+      }
+      ensure(Array.isArray(files) && files[0]?.path && typeof files[0].text === "string");
       return boundary + 'Propose one literal edit to the supplied file. Return only JSON {"path":"exact file path","before":"unique nonempty exact substring","after":"different replacement"}.';
-    case "reviewer":
-      return boundary + 'Independently assess the proposed literal replacement in proposal against the original text and question. Give advisory review only. Return only JSON {"verdict":"PASS","findings":[]} or {"verdict":"FAIL","findings":["concrete issue with location and impact"]}. Limit to 8 plain text findings of 1024 UTF-8 bytes each.';
+    case "reviewer": {
+      let task = "Independently assess the proposed literal replacement in proposal against the original text and question.";
+      if (files?.length !== 1) {
+        const actual = Object.hasOwn(files?.[0] ?? {}, "originalText");
+        checkFiles(files, actual ? "originalText" : "proposal");
+        task = actual ? "Independently compare each full originalText (before) with text (actual disk after)." :
+          "Independently compare each full original text with the full result of its proposed literal replacement in proposal.";
+        task += " Assess the question and cross-file consistency. Make no claims beyond the supplied scope.";
+      }
+      return boundary + task + ' Give advisory review only. Return only JSON {"verdict":"PASS","findings":[]} or {"verdict":"FAIL","findings":["concrete issue with location and impact"]}. Limit to 8 plain text findings of 1024 UTF-8 bytes each.';
+    }
     default:
       throw new Error("Unknown Phasegent child role");
   }
@@ -43,14 +79,20 @@ export function roleAnswer(role, text, files) {
     throw new Error("Invalid Phasegent child JSON");
   }
   ensure(value && typeof value === "object" && !Array.isArray(value));
-  const keys = Object.keys(value);
   const tokens = text.match(/"(?:[^"\\]|\\.)*"\s*:?/gu);
-  ensure(tokens?.filter(token => token.endsWith(":")).length === keys.length);
+  const keyCount = tokens?.filter(token => token.endsWith(":")).length;
   if (role === "executor") {
-    ensure(keys.length === 3 && files.length === 1);
-    applyProposal(files[0], value);
+    if (files?.length === 1) {
+      ensure(keyCount === 3);
+      checkEdit(files[0], value);
+    } else {
+      checkFiles(files);
+      ensure(shape(value, ["edits"]) && Array.isArray(value.edits) &&
+        value.edits.length === files.length && keyCount === 1 + 3 * files.length);
+      value.edits.forEach((edit, index) => checkEdit(files[index], edit));
+    }
   } else {
-    ensure(role === "reviewer" && keys.length === 2);
+    ensure(role === "reviewer" && keyCount === 2 && shape(value, ["verdict", "findings"]));
     const { verdict, findings } = value;
     ensure(Array.isArray(findings) && findings.length <= 8 &&
       findings.every(item => plain(item, 1024) && /[\p{L}\p{N}]/u.test(item)) &&
