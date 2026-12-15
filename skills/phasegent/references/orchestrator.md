@@ -137,7 +137,7 @@ Send recon to `explore` before delegating implementation when the ground is
 unknown:
 
 - Unknown paths, repo-wide search, two or more modules, phase boundaries, or
-  context-heavy recon go to `task(explore)` first; keep only its decision brief
+  context-heavy recon go to native `explore` first; keep only its decision brief
   (or its recon record id under a tracking mode).
 - Under a tracking mode, authorize the explorer to publish its brief as a recon
   record and cite the returned record id in the plan instead of transcribing raw
@@ -158,11 +158,8 @@ unknown:
   analysis, and adaptive probe matrices come back as a compact findings table;
   you keep only gate checks and one- or two-hop lookups.
 
-Explorer sessions are reused by default. The first `task(explore)` call returns
-the child handle as its `sessionID`: retain that one handle for the rest of the
-parent session and pass it back as the `sessionID` continuation on every later
-explore delegation, so the child keeps its accumulated evidence instead of
-re-reading covered ground.
+Retain and continue the same explorer for later delegations by default so the
+child keeps its accumulated evidence instead of re-reading covered ground.
 
 Reuse is parent-scoped: the retained handle belongs to one parent session —
 your orchestrator session, or the phase or round of a nested executor/reviewer
@@ -172,13 +169,8 @@ parent's scope.
 - A later uncovered area, a follow-up, or a changed hypothesis is a delta into
   the retained handle: send only the incremental ask and take back only
   incremental findings, never a restated brief.
-- A new topic is not by itself a reason for a fresh child; continue the retained
-  handle unless an isolation trigger applies.
-- Isolation triggers are the only reasons to open a fresh explore: the parent
-  request explicitly asks for an isolated, fresh, or independent context;
-  independent conflicting evidence requires a clean read; or the retained
-  child's context is saturated or contaminated. Record the trigger and the
-  reason whenever you open a fresh child.
+- Open a fresh explorer only on the protocol's isolation triggers and record
+  the trigger and reason.
 
 ## Accept the note-pointer result
 
@@ -202,7 +194,7 @@ work. Decide only within the existing user mandate and issue constraints. When
 those already support a decision, update the issue body with it before resuming
 the same child with a new attempt marker and only the delegation delta; do not
 widen the allowlist. If intent, authority, security, or risk needs human judgment,
-only you ask the human through the question tool, then wait for their answer before
+only you ask via the approved human channel, then wait for their answer before
 updating the body or resuming work. Never answer a child's native
 pending-question request on the human's behalf or fabricate a human response.
 

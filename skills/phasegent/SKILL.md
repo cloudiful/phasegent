@@ -14,14 +14,17 @@ this one and load on demand.
 - `references/protocol.md` — shared protocol: tracking modes, role gates, the
   record and marker contracts, result shapes, worktree directory rules, and the
   human-operator-only `admin` boundary.
-- `references/orchestrator.md` — orchestrator ownership, delegation, delivery,
+- In OpenCode, read `references/opencode.md` next for native execution.
+  Host detection does not establish identity. On unsupported hosts never
+  simulate roles or bypass missing capabilities; stop dependent work.
+- Then read only your broker-confirmed role:
+  `references/orchestrator.md` — orchestrator ownership, delegation, delivery,
   PR, and issue-closure policy.
 - `references/executor.md` — one delegated phase.
 - `references/reviewer.md` — one independent review round and the VERDICT.
 - `references/explore.md` — read-only recon.
 
-Load the role reference that matches the active agent; do not load every role
-document. If the references are missing, run `phasegent skill install` from a
+If any required reference is missing, refresh with `phasegent skill install` from a
 managed project shell (or `phasegent skill install --project` for the current
 checkout) and retry.
 

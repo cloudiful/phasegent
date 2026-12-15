@@ -55,6 +55,10 @@ const BUNDLED_FILES: &[BundledFile] = &[
         content: include_str!("../skills/phasegent/references/protocol.md"),
     },
     BundledFile {
+        relative: "references/opencode.md",
+        content: include_str!("../skills/phasegent/references/opencode.md"),
+    },
+    BundledFile {
         relative: "references/orchestrator.md",
         content: include_str!("../skills/phasegent/references/orchestrator.md"),
     },

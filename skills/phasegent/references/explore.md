@@ -26,7 +26,7 @@ Consult `phasegent --help` only for the command you are about to run.
   redirects (`>` or `>>`) or heredocs, no builds or tests that write state, no
   network or workflow mutations, and never start, stop, reload, or reconfigure a
   server for evidence. Do not delegate — including to another `explore`: a nested
-  explorer cannot recurse and never invokes the `subagent` tool. Do not ask the
+  explorer cannot recurse or launch any child. Do not ask the
   user, manage plans or workflow state, commit, push, or open a pull request.
 - Your CLI surface is least-privilege and yours alone: issue read and structured
   `record` read, plus an authorized recon `record create`. You never
@@ -46,7 +46,7 @@ Consult `phasegent --help` only for the command you are about to run.
 ## Parent-first blocker handoff
 
 Follow the shared skill's parent-first decision routing. Never ask the human via
-the question tool or in prose; a denied call is a blocker, not a reason to retry,
+any tool or in prose; a denied call is a blocker, not a reason to retry,
 rephrase, or use another route. Return unresolved decisions and prerequisites to
 your immediate parent under risks/unknowns, with evidence, minimal options, scope
 effect, and safely completed work. A nested explorer returns them to its
@@ -118,8 +118,8 @@ finding in its own terminal note.
 
 ## Delegation backend
 
-- The parent launches you natively with `task(explore)`. You are the only
-  reconnaissance backend: your reads happen in the OpenCode session's directory
+- The parent launches you natively. You are the only reconnaissance backend:
+  your reads happen in your session's directory
   under the host's read-only tool policy, and no phasegent process runs a
   research turn on your behalf.
 - Your own recon always stays inside this contract. If the parent's request
