@@ -89,6 +89,7 @@ impl IssueProvider for ProviderDispatcher {
             Self::Local(provider) => provider.capabilities(),
             Self::Gitea(provider) => provider.capabilities(),
             Self::Forgejo(provider) => provider.capabilities(),
+            Self::Jira(_) => crate::providers::jira::JiraProvider::CAPABILITIES,
             Self::Linear(provider) => provider.capabilities(),
             Self::Github(provider) => provider.capabilities(),
             Self::Gitlab(provider) => provider.capabilities(),
@@ -101,6 +102,17 @@ impl IssueProvider for ProviderDispatcher {
             Self::Local(provider) => provider.supports(capability),
             Self::Gitea(provider) => provider.supports(capability),
             Self::Forgejo(provider) => provider.supports(capability),
+            Self::Jira(_) => matches!(
+                capability,
+                Capability::IssueRead
+                    | Capability::IssueSearch
+                    | Capability::IssueCreate
+                    | Capability::IssueUpdateBody
+                    | Capability::IssueClose
+                    | Capability::CommentRead
+                    | Capability::CommentCreate
+                    | Capability::CommentFindMarker
+            ),
             Self::Linear(provider) => provider.supports(capability),
             Self::Github(provider) => provider.supports(capability),
             Self::Gitlab(provider) => provider.supports(capability),
@@ -113,6 +125,7 @@ impl IssueProvider for ProviderDispatcher {
             Self::Local(provider) => provider.get_issue(number),
             Self::Gitea(provider) => provider.get_issue(number),
             Self::Forgejo(provider) => provider.get_issue(number),
+            Self::Jira(provider) => provider.get_issue(number),
             Self::Linear(provider) => provider.get_issue(number),
             Self::Github(provider) => provider.get_issue(number),
             Self::Gitlab(provider) => provider.get_issue(number),
@@ -128,6 +141,7 @@ impl IssueProvider for ProviderDispatcher {
             Self::Local(provider) => provider.search_issues(options),
             Self::Gitea(provider) => provider.issues().search_issues(options),
             Self::Forgejo(provider) => provider.search_issues(options),
+            Self::Jira(provider) => provider.search_issues(options),
             Self::Linear(provider) => provider.search_issues(options),
             Self::Github(provider) => provider.search_issues(options),
             Self::Gitlab(provider) => provider.search_issues(options),
@@ -143,6 +157,7 @@ impl IssueProvider for ProviderDispatcher {
             Self::Local(provider) => provider.search_issue_page(options),
             Self::Gitea(provider) => provider.issues().search_issue_page(options),
             Self::Forgejo(provider) => provider.search_issue_page(options),
+            Self::Jira(provider) => provider.search_issue_page(options),
             Self::Linear(provider) => provider.search_issue_page(options),
             Self::Github(provider) => provider.search_issue_page(options),
             Self::Gitlab(provider) => provider.search_issue_page(options),
@@ -155,6 +170,7 @@ impl IssueProvider for ProviderDispatcher {
             Self::Local(provider) => provider.create_issue(title, body),
             Self::Gitea(provider) => provider.issues().create_issue(title, body),
             Self::Forgejo(provider) => provider.create_issue(title, body),
+            Self::Jira(provider) => provider.create_issue(title, body),
             Self::Linear(provider) => provider.create_issue(title, body),
             Self::Github(provider) => provider.create_issue(title, body),
             Self::Gitlab(provider) => provider.create_issue(title, body),
@@ -167,6 +183,7 @@ impl IssueProvider for ProviderDispatcher {
             Self::Local(provider) => provider.update_body(number, body),
             Self::Gitea(provider) => provider.issues().update_body(number, body),
             Self::Forgejo(provider) => provider.update_body(number, body),
+            Self::Jira(provider) => provider.update_body(number, body),
             Self::Linear(provider) => provider.update_body(number, body),
             Self::Github(provider) => provider.update_body(number, body),
             Self::Gitlab(provider) => provider.update_body(number, body),
@@ -179,6 +196,7 @@ impl IssueProvider for ProviderDispatcher {
             Self::Local(provider) => provider.close_issue(number),
             Self::Gitea(provider) => provider.issues().close_issue(number),
             Self::Forgejo(provider) => provider.close_issue(number),
+            Self::Jira(provider) => provider.close_issue(number),
             Self::Linear(provider) => provider.close_issue(number),
             Self::Github(provider) => provider.close_issue(number),
             Self::Gitlab(provider) => provider.close_issue(number),
@@ -196,6 +214,7 @@ impl IssueProvider for ProviderDispatcher {
             Self::Local(provider) => provider.create_comment(issue, body, marker),
             Self::Gitea(provider) => provider.issues().create_comment(issue, body, marker),
             Self::Forgejo(provider) => provider.create_comment(issue, body, marker),
+            Self::Jira(provider) => provider.create_comment(issue, body, marker),
             Self::Linear(provider) => provider.create_comment(issue, body, marker),
             Self::Github(provider) => provider.create_comment(issue, body, marker),
             Self::Gitlab(provider) => provider.create_comment(issue, body, marker),
@@ -208,6 +227,7 @@ impl IssueProvider for ProviderDispatcher {
             Self::Local(provider) => IssueProvider::get_comment(provider, issue, comment),
             Self::Gitea(provider) => provider.issues().get_comment(issue, comment),
             Self::Forgejo(provider) => IssueProvider::get_comment(provider, issue, comment),
+            Self::Jira(provider) => provider.get_comment(issue, comment),
             Self::Linear(provider) => provider.get_comment(issue, comment),
             Self::Github(provider) => provider.get_comment(issue, comment),
             Self::Gitlab(provider) => IssueProvider::get_comment(provider, issue, comment),
@@ -220,6 +240,7 @@ impl IssueProvider for ProviderDispatcher {
             Self::Local(provider) => provider.find_marker(issue, marker),
             Self::Gitea(provider) => provider.issues().find_marker(issue, marker),
             Self::Forgejo(provider) => provider.find_marker(issue, marker),
+            Self::Jira(provider) => provider.find_marker(issue, marker),
             Self::Linear(provider) => provider.find_marker(issue, marker),
             Self::Github(provider) => provider.find_marker(issue, marker),
             Self::Gitlab(provider) => provider.find_marker(issue, marker),
@@ -236,6 +257,7 @@ impl IssueProvider for ProviderDispatcher {
             Self::Local(provider) => provider.list_comments_page(issue, page),
             Self::Gitea(provider) => provider.issues().list_comments_page(issue, page),
             Self::Forgejo(provider) => provider.list_comments_page(issue, page),
+            Self::Jira(provider) => provider.list_comments_page(issue, page),
             Self::Linear(provider) => Ok(crate::pagination::slice(
                 provider.list_comments(issue)?,
                 page,
@@ -254,6 +276,7 @@ impl IssueProvider for ProviderDispatcher {
             Self::Local(provider) => provider.list_comments(issue),
             Self::Gitea(provider) => provider.issues().list_comments(issue),
             Self::Forgejo(provider) => provider.list_comments(issue),
+            Self::Jira(provider) => provider.list_comments(issue),
             Self::Linear(provider) => provider.list_comments(issue),
             Self::Github(provider) => provider.list_comments(issue),
             Self::Gitlab(provider) => provider.list_comments(issue),

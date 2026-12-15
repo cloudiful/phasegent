@@ -55,26 +55,27 @@ fn link_scope(
     context: &crate::cli::provider_context::ProviderContext,
 ) -> Result<LinkScope, serde_json::Value> {
     let caller_role = context.invocation_role.or(role);
-    let linear = caller_role
+    let pinned = caller_role
         .map(|r| crate::providers::config::resolve_kind(r, context.provider))
         .transpose()
         .map_err(|e| scope_error(e.to_string()))?
-        == Some(ProviderKind::Linear);
+        .filter(|kind| matches!(kind, ProviderKind::Linear | ProviderKind::Jira));
     match crate::branch_links::scope::resolve_link_scope_with_options(
-        if linear { caller_role } else { role },
-        if linear {
-            Some(ProviderKind::Linear)
-        } else {
-            context.provider
-        },
+        if pinned.is_some() { caller_role } else { role },
+        pinned.or(context.provider),
         context.repository.as_deref(),
         context.project_id.as_deref(),
         context.api_base.as_deref(),
         context.close_status_id.as_deref(),
     ) {
-        Ok(Some(scope)) if scope.provider == "linear" && !linear => Err(scope_error(
-            "Linear branch scope requires a matching caller configuration",
-        )),
+        Ok(Some(scope)) if scope.provider == "jira" && pinned != Some(ProviderKind::Jira) => Err(
+            scope_error("Jira branch scope requires a matching caller configuration"),
+        ),
+        Ok(Some(scope)) if scope.provider == "linear" && pinned != Some(ProviderKind::Linear) => {
+            Err(scope_error(
+                "Linear branch scope requires a matching caller configuration",
+            ))
+        }
         Ok(Some(scope)) => Ok(scope),
         Ok(None) => Err(scope_error(
             "cannot scope branch link: no provider is selected; pass --provider with \
@@ -212,6 +213,16 @@ pub(crate) fn execute_bind(
                 context,
                 *issue_id,
             ) {
+                Ok(Some(key))
+                    if (key.provider() == "jira" || scope.provider == "jira")
+                        && (key.provider() != scope.provider || key.project() != scope.project) =>
+                {
+                    return super::super::provider_error(
+                        crate::providers::api::PhasegentError::config(
+                            "Jira scope changed during bind",
+                        ),
+                    );
+                }
                 Ok(Some(key)) if key.provider() == "linear" && key.project() != scope.project => {
                     return crate::cli::structured_error(
                         scope_error("Linear team changed during bind"),

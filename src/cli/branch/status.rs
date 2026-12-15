@@ -307,7 +307,8 @@ pub(crate) fn execute_status(
     let mut reverse: Vec<LinkedBranch> = Vec::new();
     if let Some(active) = compat.issue_number
         && let Some(key) = rows.iter().find_map(|entry| {
-            (entry.issue_number == active
+            (in_scope(entry)
+                && entry.issue_number == active
                 && entry.status == crate::branch_links::store::STATUS_LINKED)
                 .then(|| entry.issue.clone())
         })

@@ -18,6 +18,7 @@ pub enum ProviderDispatcher {
     Local(LocalProvider),
     Forgejo(crate::providers::forgejo::ForgejoProvider),
     Gitea(crate::providers::gitea::GiteaProvider),
+    Jira(crate::providers::jira::JiraProvider),
     Linear(crate::providers::linear::LinearProvider),
     Github(crate::providers::github::GithubProvider),
     Gitlab(crate::providers::gitlab::GitlabProvider),
@@ -47,6 +48,14 @@ impl ProviderDispatcher {
         Ok(Self::Gitea(
             crate::providers::gitea::GiteaProvider::for_role(config, role)?,
         ))
+    }
+    pub fn jira(
+        role: crate::policy::Role,
+        config: crate::providers::jira::JiraConfig,
+    ) -> Result<Self, PhasegentError> {
+        Ok(Self::Jira(crate::providers::jira::JiraProvider::for_role(
+            config, role,
+        )?))
     }
     pub fn linear(
         role: crate::policy::Role,
@@ -85,6 +94,7 @@ impl ProviderDispatcher {
             Self::Local(_) => ProviderKind::Local,
             Self::Forgejo(_) => ProviderKind::Forgejo,
             Self::Gitea(_) => ProviderKind::Gitea,
+            Self::Jira(_) => ProviderKind::Jira,
             Self::Linear(_) => ProviderKind::Linear,
             Self::Github(_) => ProviderKind::Github,
             Self::Gitlab(_) => ProviderKind::Gitlab,

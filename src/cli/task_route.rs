@@ -180,6 +180,7 @@ pub(crate) fn resolve_timer_route(issue: u64) -> Result<TimerTaskRoute, Phasegen
     match key.provider() {
         "forgejo" => Err(PhasegentError::not_supported("forgejo", "time tracking")),
         "gitea" => Err(PhasegentError::not_supported("gitea", "time tracking")),
+        "jira" => Err(PhasegentError::not_supported("jira", "time tracking")),
         "linear" => Err(PhasegentError::not_supported("linear", "time tracking")),
         "github" => Err(PhasegentError::not_supported("github", "time tracking")),
         "gitlab" => Err(PhasegentError::not_supported("gitlab", "time tracking")),
@@ -319,6 +320,9 @@ fn fields_match_context(
                 }
             }
         }
+        "jira" => {
+            context.validate_jira()?;
+        }
         "linear" => {
             context.validate_linear()?;
         }
@@ -419,6 +423,12 @@ pub(crate) fn resolve_number_task(
     number: u64,
 ) -> Result<Option<TaskBinding>, PhasegentError> {
     let binding = resolve_number_binding(context, number)?;
+    if let Some(key) = binding.as_ref().map(TaskBinding::key)
+        && key.provider() == "jira"
+    {
+        context.validate_jira()?;
+        crate::providers::jira::JiraConfig::pinned(role, key.instance(), key.project())?;
+    }
     if let Some(key) = binding.as_ref().map(TaskBinding::key)
         && key.provider() == "linear"
     {
@@ -646,6 +656,11 @@ fn pinned_provider(
             ProviderDispatcher::gitea(role, GiteaConfig::new(key.instance(), key.project())?)
                 .map_err(Into::into)
         }
+        "jira" => ProviderDispatcher::jira(
+            role,
+            crate::providers::jira::JiraConfig::pinned(role, key.instance(), key.project())?,
+        )
+        .map_err(Into::into),
         "linear" => ProviderDispatcher::linear(
             role,
             crate::providers::linear::LinearConfig::pinned(role, key.instance(), key.project())?,
@@ -784,6 +799,16 @@ fn key_from_provider(
             .map_err(PhasegentError::config)?;
             Ok(key)
         }
+        ProviderDispatcher::Jira(jira) => {
+            let key = TaskKey::new(
+                "jira",
+                jira.api_base(),
+                jira.project_scope(),
+                &number.to_string(),
+            )
+            .map_err(PhasegentError::config)?;
+            Ok(key)
+        }
         ProviderDispatcher::Linear(linear) => {
             let key = TaskKey::new(
                 "linear",
@@ -915,6 +940,10 @@ pub(crate) fn preflight_explicit_issue(
                 context.repository.as_deref(),
             )?;
             ProviderDispatcher::gitea(role, config)?
+        }
+        ProviderKind::Jira => {
+            context.validate_jira()?;
+            ProviderDispatcher::jira(role, crate::providers::jira::JiraConfig::resolve(role)?)?
         }
         ProviderKind::Linear => {
             context.validate_linear()?;

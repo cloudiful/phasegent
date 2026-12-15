@@ -7,6 +7,7 @@ pub mod github;
 pub mod gitlab;
 pub mod index;
 pub mod index_store;
+pub mod jira;
 pub mod linear;
 pub mod local;
 pub mod redmine;

@@ -124,6 +124,9 @@ pub fn provider_scope(
             IssueIndexScope::new("gitea", provider.repository_scope())
                 .map_err(PhasegentError::config)
         }
+        crate::providers::ProviderDispatcher::Jira(provider) => {
+            IssueIndexScope::new("jira", provider.project_scope()).map_err(PhasegentError::config)
+        }
         crate::providers::ProviderDispatcher::Linear(provider) => {
             IssueIndexScope::new("linear", provider.team_id()).map_err(PhasegentError::config)
         }
@@ -172,6 +175,7 @@ pub fn explicit_scope(
             IssueIndexScope::new("forgejo", &repository).ok()
         }
         crate::providers::ProviderKind::Gitea => None,
+        crate::providers::ProviderKind::Jira => None,
         crate::providers::ProviderKind::Linear => None,
         crate::providers::ProviderKind::Github => None,
         crate::providers::ProviderKind::Gitlab => {

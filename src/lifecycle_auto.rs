@@ -221,6 +221,7 @@ pub fn auto_transition_timer(
 ) -> AutoTimerOutcome {
     if provider_kind == ProviderKind::Forgejo
         || provider_kind == ProviderKind::Gitea
+        || provider_kind == ProviderKind::Jira
         || provider_kind == ProviderKind::Linear
         || provider_kind == ProviderKind::Github
         || provider_kind == ProviderKind::Gitlab
@@ -300,6 +301,11 @@ pub fn auto_close_issue_timer(issue: u64, provider_kind: ProviderKind) -> AutoCl
     if provider_kind == ProviderKind::Gitea {
         return AutoCloseOutcome::Noop {
             reason: "Gitea time tracking is unsupported".to_owned(),
+        };
+    }
+    if provider_kind == ProviderKind::Jira {
+        return AutoCloseOutcome::Noop {
+            reason: "Jira time tracking is unsupported".to_owned(),
         };
     }
     if provider_kind == ProviderKind::Linear {
@@ -485,6 +491,9 @@ pub fn auto_create_parent_child_relation(
         },
         ProviderDispatcher::Gitea(_) => AutoRelationOutcome::Skipped {
             reason: "gitea has no automatic parent relation surface".to_owned(),
+        },
+        ProviderDispatcher::Jira(_) => AutoRelationOutcome::Skipped {
+            reason: "jira has no automatic parent relation surface".to_owned(),
         },
         ProviderDispatcher::Linear(_) => AutoRelationOutcome::Skipped {
             reason: "linear has no automatic parent relation surface".to_owned(),

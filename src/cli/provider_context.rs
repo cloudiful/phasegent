@@ -54,6 +54,14 @@ impl ProviderContext {
         }
     }
 
+    pub(crate) fn validate_jira(&self) -> Result<(), PhasegentError> {
+        crate::providers::jira::validate_options(
+            self.api_base.as_deref(),
+            self.repository.as_deref(),
+            self.project_id.as_deref(),
+            self.close_status_id.as_deref(),
+        )
+    }
     pub(crate) fn validate_linear(&self) -> Result<(), PhasegentError> {
         crate::providers::linear::validate_options(
             self.api_base.as_deref(),
@@ -69,6 +77,10 @@ impl ProviderContext {
     /// exactly like an explicit flag.
     pub(crate) fn validate(&self, role: Role) -> Result<(), PhasegentError> {
         let kind = crate::providers::config::resolve_kind(role, self.provider)?;
+        if kind == ProviderKind::Jira {
+            self.validate_jira()?;
+            crate::providers::jira::JiraConfig::resolve(role)?;
+        }
         if kind == ProviderKind::Linear {
             self.validate_linear()?;
             crate::providers::linear::LinearConfig::resolve(role)?;
@@ -150,6 +162,12 @@ impl ProviderContext {
                     project: config.repository().to_owned(),
                 }))
             }
+            ProviderKind::Jira => Ok(Some(ResolvedScope {
+                provider: kind,
+                project: crate::providers::jira::JiraConfig::resolve(role)?
+                    .project_scope()
+                    .to_owned(),
+            })),
             ProviderKind::Linear => Ok(Some(ResolvedScope {
                 provider: kind,
                 project: crate::providers::linear::LinearConfig::resolve(role)?
@@ -213,6 +231,7 @@ pub(crate) fn capabilities_for(kind: ProviderKind) -> ProviderCapabilities {
         ProviderKind::Local => crate::providers::local::LocalProvider::CAPABILITIES,
         ProviderKind::Forgejo => crate::providers::forgejo::ForgejoProvider::CAPABILITIES,
         ProviderKind::Gitea => crate::providers::gitea::GiteaProvider::CAPABILITIES,
+        ProviderKind::Jira => crate::providers::jira::JiraProvider::CAPABILITIES,
         ProviderKind::Linear => crate::providers::linear::LinearProvider::CAPABILITIES,
         ProviderKind::Github => crate::providers::github::GithubProvider::CAPABILITIES,
         ProviderKind::Gitlab => crate::providers::gitlab::GitlabProvider::CAPABILITIES,

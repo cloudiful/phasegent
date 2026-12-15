@@ -46,6 +46,12 @@ pub(crate) fn resolve_planning(
                 "issue planning fields",
             ));
         }
+        ProviderDispatcher::Jira(_) => {
+            return Err(PhasegentError::not_supported(
+                "jira",
+                "issue planning fields",
+            ));
+        }
         ProviderDispatcher::Linear(_) => {
             return Err(PhasegentError::not_supported(
                 "linear",
@@ -167,6 +173,16 @@ pub(crate) fn create_issue(
             }
             Ok((provider.create_issue(title, body)?, None))
         }
+        ProviderDispatcher::Jira(_) => {
+            reject_explicit_assignee(provider, assignee)?;
+            if needs_provider_specific {
+                return Err(PhasegentError::not_supported(
+                    "jira",
+                    "issue tracker or planning fields",
+                ));
+            }
+            Ok((provider.create_issue(title, body)?, None))
+        }
         ProviderDispatcher::Linear(_) => {
             reject_explicit_assignee(provider, assignee)?;
             if needs_provider_specific {
@@ -262,6 +278,10 @@ pub(crate) fn update_body(
         )),
         ProviderDispatcher::Gitea(_) => Err(PhasegentError::not_supported(
             "gitea",
+            "issue tracker or planning fields",
+        )),
+        ProviderDispatcher::Jira(_) => Err(PhasegentError::not_supported(
+            "jira",
             "issue tracker or planning fields",
         )),
         ProviderDispatcher::Linear(_) => Err(PhasegentError::not_supported(

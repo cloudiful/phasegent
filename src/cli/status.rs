@@ -176,6 +176,9 @@ pub(crate) fn execute_status_with_caller(
                 Ok(ProviderKind::Gitea) => {
                     return super::provider_error(PhasegentError::not_supported("gitea", "status"));
                 }
+                Ok(ProviderKind::Jira) => {
+                    return super::provider_error(PhasegentError::not_supported("jira", "status"));
+                }
                 Ok(ProviderKind::Linear) => {
                     return super::provider_error(PhasegentError::not_supported(
                         "linear", "status",
@@ -248,6 +251,9 @@ pub(crate) fn execute_status_with_caller(
             }
             ProviderDispatcher::Gitea(_) => {
                 super::provider_error(PhasegentError::not_supported("gitea", "status"))
+            }
+            ProviderDispatcher::Jira(_) => {
+                super::provider_error(PhasegentError::not_supported("jira", "status"))
             }
             ProviderDispatcher::Linear(_) => {
                 super::provider_error(PhasegentError::not_supported("linear", "status"))
@@ -385,6 +391,9 @@ pub(crate) fn execute_status_with_caller(
             ProviderDispatcher::Gitea(_) => {
                 super::provider_error(PhasegentError::not_supported("gitea", "status"))
             }
+            ProviderDispatcher::Jira(_) => {
+                super::provider_error(PhasegentError::not_supported("jira", "status"))
+            }
             ProviderDispatcher::Linear(_) => {
                 super::provider_error(PhasegentError::not_supported("linear", "status"))
             }
@@ -498,6 +507,9 @@ pub(crate) fn execute_status_with_caller(
             }
             ProviderDispatcher::Gitea(_) => {
                 super::provider_error(PhasegentError::not_supported("gitea", "status"))
+            }
+            ProviderDispatcher::Jira(_) => {
+                super::provider_error(PhasegentError::not_supported("jira", "status"))
             }
             ProviderDispatcher::Linear(_) => {
                 super::provider_error(PhasegentError::not_supported("linear", "status"))

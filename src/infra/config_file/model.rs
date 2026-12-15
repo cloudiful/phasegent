@@ -17,8 +17,9 @@ use std::collections::BTreeMap;
 
 pub const SCHEMA_VERSION: u32 = 2;
 pub const ROLE_NAMES: &[&str] = &["admin", "orchestrator", "executor", "reviewer", "explore"];
-pub const CREDENTIAL_PROVIDERS: &[&str] =
-    &["redmine", "forgejo", "gitea", "gitlab", "github", "linear"];
+pub const CREDENTIAL_PROVIDERS: &[&str] = &[
+    "redmine", "forgejo", "gitea", "gitlab", "github", "linear", "jira",
+];
 
 /// The value kinds the configuration tree carries.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -476,6 +477,36 @@ pub struct RoleConfig {
         deserialize_with = "de_present"
     )]
     pub linear_team_id: Option<String>,
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "de_present"
+    )]
+    pub jira_site: Option<String>,
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "de_present"
+    )]
+    pub jira_cloud_id: Option<String>,
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "de_present"
+    )]
+    pub jira_project_key: Option<String>,
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "de_present"
+    )]
+    pub jira_email: Option<String>,
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "de_present"
+    )]
+    pub jira_issue_type_id: Option<u64>,
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "de_present"
+    )]
+    pub jira_done_status_id: Option<u64>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub credentials: BTreeMap<String, CredentialEntry>,
     #[serde(
