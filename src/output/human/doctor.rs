@@ -95,8 +95,15 @@ pub(crate) fn render(value: &Value, context: &OutputContext) -> String {
     if let Some(integrations) = value.get("integrations") {
         lines.blank();
         lines.group(0, "Integrations on disk");
-        for (key, label) in [("opencode_plugin", "OpenCode plugin"), ("skill", "Skill")] {
+        for (key, label) in [
+            ("opencode_plugin", "OpenCode plugin"),
+            ("pi_extension", "Pi extension"),
+            ("skill", "Skill"),
+        ] {
             for scope in ["global", "project"] {
+                if key == "pi_extension" && (scope != "global" || integrations.get(key).is_none()) {
+                    continue;
+                }
                 let detail = match integrations[key][scope].as_str() {
                     Some("missing") => "missing (optional)",
                     Some("current") => "current",

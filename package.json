@@ -6,6 +6,7 @@
   "description": "phasegent OpenCode plugin and skills (Bun build and tests).",
   "author": "phasegent",
   "scripts": {
+    "build:pi": "bun assets/pi/src/build.js",
     "build:plugin": "bun assets/opencode/src/build.js",
     "test:plugin": "bun test assets/opencode",
     "test": "bun run test:plugin"

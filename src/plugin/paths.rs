@@ -13,6 +13,71 @@ use std::path::{Path, PathBuf};
 
 use super::PluginError;
 
+pub(crate) fn resolve_pi_dir() -> Result<PathBuf, PluginError> {
+    let root = if let Some(dir) = non_empty_env("PI_CODING_AGENT_DIR") {
+        PathBuf::from(dir)
+    } else {
+        let home = non_empty_env("HOME").or_else(|| {
+            if cfg!(windows) {
+                non_empty_env("USERPROFILE")
+            } else {
+                None
+            }
+        });
+        PathBuf::from(home.ok_or_else(|| {
+            PluginError::new(
+                "filesystem",
+                "cannot resolve Pi agent directory: missing home",
+            )
+        })?)
+        .join(".pi/agent")
+    };
+    if !root.is_absolute() {
+        return Err(PluginError::new(
+            "filesystem",
+            "Pi agent directory must be absolute",
+        ));
+    }
+    Ok(root.join("extensions"))
+}
+
+pub(super) fn check_pi_dir(dir: &Path) -> Result<(), PluginError> {
+    let mut prefix = PathBuf::new();
+    let mut missing = false;
+    for component in dir.components() {
+        if missing && component == std::path::Component::ParentDir {
+            return Err(PluginError::new(
+                "conflict",
+                "ambiguous Pi directory traversal through a missing directory",
+            ));
+        }
+        prefix.push(component);
+        if matches!(component, std::path::Component::Prefix(_)) {
+            continue;
+        }
+        match std::fs::symlink_metadata(&prefix) {
+            Ok(meta) if meta.is_dir() && !meta.is_symlink() => (),
+            Ok(_) => {
+                return Err(PluginError::new(
+                    "conflict",
+                    format!(
+                        "refusing symlink or non-directory in Pi path {}",
+                        prefix.display()
+                    ),
+                ));
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => missing = true,
+            Err(error) => {
+                return Err(PluginError::new(
+                    "filesystem",
+                    format!("cannot inspect Pi directory {}: {error}", prefix.display()),
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// OpenCode plugins directory relative to a config root. Matches the
 /// OpenCode convention on every supported platform.
 pub const OPENCODE_PLUGIN_DIR: &str = "opencode/plugins";

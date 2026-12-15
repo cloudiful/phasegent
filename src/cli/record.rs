@@ -137,6 +137,35 @@ pub(crate) fn execute_record_with_caller(
             3,
         );
     }
+    let check_project = matches!(command, RecordCommand::Create { .. })
+        || (super::verified_pi(caller) && matches!(command, RecordCommand::List { .. }));
+    let scoped_provider = |issue| -> Result<_, PhasegentError> {
+        let (provider, routed, routed_project) = resolve_record_provider(
+            role,
+            provider_kind,
+            api_base,
+            repository,
+            project_id,
+            close_status_id,
+            issue,
+        )?;
+        if !routed {
+            super::scope_guard::verify_issue_scope(&provider, issue)?;
+        }
+        if check_project {
+            super::project_resolution::verify_redmine_scope_before_write(
+                role,
+                api_base,
+                repository,
+                routed_project.as_deref().or(project_id),
+                close_status_id,
+                provider.kind(),
+                &provider,
+                issue,
+            )?;
+        }
+        Ok(provider)
+    };
     // Durable pre-HTTP scope guard (issue 1201 P3): a numbered Forgejo
     // binding is never addressed through an omitted or conflicting
     // provider. Each arm resolves the provider after its own preflight and
@@ -232,35 +261,10 @@ pub(crate) fn execute_record_with_caller(
                 }
             };
             let (text, body_file) = body_input;
-            let (provider, routed, routed_project) = match resolve_record_provider(
-                role,
-                provider_kind,
-                api_base,
-                repository,
-                project_id,
-                close_status_id,
-                issue,
-            ) {
+            let provider = match scoped_provider(issue) {
                 Ok(value) => value,
                 Err(error) => return super::provider_error(error),
             };
-            let expected_project = routed_project.as_deref().or(project_id);
-            if !routed && let Err(error) = super::scope_guard::verify_issue_scope(&provider, issue)
-            {
-                return super::provider_error(error);
-            }
-            if let Err(error) = super::project_resolution::verify_redmine_scope_before_write(
-                role,
-                api_base,
-                repository,
-                expected_project,
-                close_status_id,
-                provider.kind(),
-                &provider,
-                issue,
-            ) {
-                return super::provider_error(error);
-            }
             let exit = match record::create(&provider, issue, &spec, text.as_str()) {
                 Ok(created) => {
                     if !created.invalid.is_empty() {
@@ -282,22 +286,10 @@ pub(crate) fn execute_record_with_caller(
             exit
         }
         RecordCommand::Get { issue, record } => {
-            let (provider, routed, _routed_project) = match resolve_record_provider(
-                role,
-                provider_kind,
-                api_base,
-                repository,
-                project_id,
-                close_status_id,
-                issue,
-            ) {
+            let provider = match scoped_provider(issue) {
                 Ok(value) => value,
                 Err(error) => return super::provider_error(error),
             };
-            if !routed && let Err(error) = super::scope_guard::verify_issue_scope(&provider, issue)
-            {
-                return super::provider_error(error);
-            }
             super::print_result(record::get(&provider, issue, record))
         }
         RecordCommand::List {
@@ -307,22 +299,10 @@ pub(crate) fn execute_record_with_caller(
             recon,
             page,
         } => {
-            let (provider, routed, _routed_project) = match resolve_record_provider(
-                role,
-                provider_kind,
-                api_base,
-                repository,
-                project_id,
-                close_status_id,
-                issue,
-            ) {
+            let provider = match scoped_provider(issue) {
                 Ok(value) => value,
                 Err(error) => return super::provider_error(error),
             };
-            if !routed && let Err(error) = super::scope_guard::verify_issue_scope(&provider, issue)
-            {
-                return super::provider_error(error);
-            }
             if let Some(page) = page {
                 let outcome = match record::list_page(
                     &provider,

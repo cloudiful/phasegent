@@ -8,6 +8,7 @@
 //! The check is a pure policy over four observations (plugin and skill, each
 //! in the global and the current-project scope), so the regression tests stay
 //! in-process.
+use crate::plugin::Host;
 use std::io::Read;
 use std::path::Path;
 
@@ -279,7 +280,7 @@ pub(super) fn observe() -> Vec<Observation> {
             artifact: Artifact::Plugin,
             scope: Scope::Project,
             status: match &current {
-                Some(cwd) => plugin_slot(&crate::plugin::resolve_project_dir(cwd)),
+                Some(cwd) => plugin_slot(Host::OpenCode, &crate::plugin::resolve_project_dir(cwd)),
                 None => SlotStatus::Unknown,
             },
         },
@@ -302,7 +303,14 @@ pub(super) fn observe() -> Vec<Observation> {
 /// The global plugin slot.
 fn plugin_global() -> SlotStatus {
     match crate::plugin::resolve_global_dir() {
-        Ok(dir) => plugin_slot(&dir),
+        Ok(dir) => plugin_slot(Host::OpenCode, &dir),
+        Err(_) => SlotStatus::Unknown,
+    }
+}
+
+pub(super) fn pi_global() -> SlotStatus {
+    match crate::plugin::resolve_pi_dir() {
+        Ok(dir) => plugin_slot(Host::Pi, &dir),
         Err(_) => SlotStatus::Unknown,
     }
 }
@@ -326,11 +334,11 @@ fn check_root(root: &Path) -> Result<(), SlotStatus> {
 }
 
 /// The plugin slot inside one plugin directory.
-fn plugin_slot(dir: &Path) -> SlotStatus {
+fn plugin_slot(host: Host, dir: &Path) -> SlotStatus {
     if let Err(status) = check_root(dir) {
         return status;
     }
-    let path = dir.join(crate::plugin::PLUGIN_FILENAME);
+    let path = dir.join(host.filename());
     let metadata = match std::fs::symlink_metadata(&path) {
         Ok(metadata) => metadata,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return SlotStatus::Missing,
@@ -342,8 +350,8 @@ fn plugin_slot(dir: &Path) -> SlotStatus {
     }
     // Ownership is decided on the marker bytes alone, so a foreign body is
     // never read.
-    match crate::plugin::read_managed(&path) {
-        Ok(Some(observed)) => classify_bytes(&observed, crate::plugin::embedded_adapter_bytes()),
+    match crate::plugin::read_managed(host, &path) {
+        Ok(Some(observed)) => classify_bytes(&observed, host.bytes()),
         _ => SlotStatus::Unknown,
     }
 }
