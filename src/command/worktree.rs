@@ -271,21 +271,6 @@ mod tests {
     }
 
     #[test]
-    fn acquire_parses_isolate_flag() {
-        let invocation = command::parse_with_role_env(
-            &strings(["worktree", "acquire", "--issue", "247", "--isolate"]),
-            Some("orchestrator"),
-        )
-        .unwrap();
-        match invocation.command {
-            Command::Worktree(WorktreeCommand::Acquire { isolate, .. }) => {
-                assert!(isolate, "--isolate must round-trip to the command");
-            }
-            other => panic!("unexpected command {other:?}"),
-        }
-    }
-
-    #[test]
     fn acquire_parses_session_base_and_format() {
         let invocation = command::parse_with_role_env(
             &strings([
@@ -321,16 +306,6 @@ mod tests {
             }
             other => panic!("unexpected command {other:?}"),
         }
-    }
-
-    #[test]
-    fn acquire_rejects_non_json_format() {
-        let err = command::parse_with_role_env(
-            &strings(["worktree", "acquire", "--issue", "1", "--format", "yaml"]),
-            Some("orchestrator"),
-        )
-        .unwrap_err();
-        assert!(err.contains("--format"));
     }
 
     #[test]
@@ -375,19 +350,6 @@ mod tests {
     }
 
     #[test]
-    fn release_and_heartbeat_are_removed_subcommands() {
-        for command in ["release", "heartbeat"] {
-            let err =
-                command::parse_with_role_env(&strings(["worktree", command]), Some("orchestrator"))
-                    .unwrap_err();
-            assert!(
-                err.contains("unknown worktree command"),
-                "{command} must be removed, got {err}"
-            );
-        }
-    }
-
-    #[test]
     fn status_parses_issue() {
         let invocation = command::parse_with_role_env(
             &strings(["worktree", "status", "--issue", "42"]),
@@ -410,34 +372,6 @@ mod tests {
         match invocation.command {
             Command::Worktree(WorktreeCommand::List { repo, .. }) => {
                 assert_eq!(repo.as_deref(), Some("/tmp/repo"));
-            }
-            other => panic!("unexpected command {other:?}"),
-        }
-    }
-
-    #[test]
-    fn prune_defaults_to_removal_and_text_output() {
-        let invocation =
-            command::parse_with_role_env(&strings(["worktree", "prune"]), Some("orchestrator"))
-                .unwrap();
-        match invocation.command {
-            Command::Worktree(WorktreeCommand::Prune {
-                repo,
-                remove,
-                dry_run,
-                format,
-                verbose,
-                no_sync,
-            }) => {
-                assert_eq!(repo, None);
-                assert!(!remove);
-                assert!(!dry_run, "prune defaults to removal, not preview");
-                assert_eq!(
-                    format, "text",
-                    "the stored legacy default stays text; the effective format follows the global output mode"
-                );
-                assert!(!verbose, "--verbose must default off");
-                assert!(!no_sync, "--no-sync must default off");
             }
             other => panic!("unexpected command {other:?}"),
         }

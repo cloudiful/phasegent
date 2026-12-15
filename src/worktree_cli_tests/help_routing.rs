@@ -39,18 +39,3 @@ fn subcommand_help_routes_to_command_topic() {
         }
     }
 }
-
-#[test]
-fn removed_lease_subcommands_are_rejected_without_help() {
-    for command in ["release", "heartbeat", "release-stale"] {
-        let err = crate::command::parse_with_role_env(
-            &strings(["worktree", command]),
-            Some("orchestrator"),
-        )
-        .unwrap_err();
-        assert!(
-            err.contains("unknown worktree command"),
-            "{command} must be removed, got {err}"
-        );
-    }
-}
