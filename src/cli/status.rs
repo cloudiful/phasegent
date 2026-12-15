@@ -300,7 +300,7 @@ pub(crate) fn execute_status_with_caller(
                     status.clone()
                 };
                 let result = redmine.advance_issue_status(number, &effective);
-                if result.is_ok() {
+                if let Ok(outcome) = &result {
                     // Phase 3 write-side relation auto (issue 257):
                     // the trigger point for the parent-child
                     // `relates` auto-link is the successful status
@@ -326,7 +326,7 @@ pub(crate) fn execute_status_with_caller(
                         crate::lifecycle_auto::auto_transition_timer(
                             number,
                             ProviderKind::Redmine,
-                            &effective,
+                            &outcome.to.name,
                         )
                         .warning(),
                     );
@@ -351,13 +351,13 @@ pub(crate) fn execute_status_with_caller(
                     status.clone()
                 };
                 let result = local.advance_issue_status(number, &effective);
-                if result.is_ok() {
+                if let Ok(outcome) = &result {
                     super::report_local_warnings(
                         "status advance",
                         crate::lifecycle_auto::auto_transition_timer(
                             number,
                             ProviderKind::Local,
-                            &effective,
+                            &outcome.to.name,
                         )
                         .warning(),
                     );
@@ -463,7 +463,7 @@ pub(crate) fn execute_status_with_caller(
                         crate::lifecycle_auto::auto_transition_timer(
                             number,
                             ProviderKind::Redmine,
-                            &status,
+                            &target.name,
                         )
                         .warning(),
                     );
@@ -487,7 +487,7 @@ pub(crate) fn execute_status_with_caller(
                         crate::lifecycle_auto::auto_transition_timer(
                             number,
                             ProviderKind::Local,
-                            &status,
+                            &target.name,
                         )
                         .warning(),
                     );
