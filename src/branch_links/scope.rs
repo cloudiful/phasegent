@@ -35,6 +35,17 @@ pub fn resolve_link_scope(
     repository: Option<&str>,
     project_id: Option<&str>,
 ) -> Result<Option<LinkScope>, String> {
+    resolve_link_scope_with_options(role, explicit_provider, repository, project_id, None, None)
+}
+
+pub(crate) fn resolve_link_scope_with_options(
+    role: Option<Role>,
+    explicit_provider: Option<ProviderKind>,
+    repository: Option<&str>,
+    project_id: Option<&str>,
+    api_base: Option<&str>,
+    close_status_id: Option<&str>,
+) -> Result<Option<LinkScope>, String> {
     let effective = role.unwrap_or(Role::Orchestrator);
     let literal = match select_provider_literal(effective, explicit_provider)? {
         Some(literal) => literal,
@@ -69,6 +80,25 @@ pub fn resolve_link_scope(
                     })?;
             Ok(Some(LinkScope {
                 provider: "forgejo".to_owned(),
+                project: config.repository().to_owned(),
+            }))
+        }
+        "github" => {
+            if project_id.is_some() || close_status_id.is_some() {
+                return Err("GitHub does not support --project-id or --close-status-id".to_owned());
+            }
+            let config =
+                crate::providers::github::GithubConfig::resolve(effective, api_base, repository)
+                    .map_err(|error| {
+                        let body = error.json();
+                        let detail = body
+                            .get("message")
+                            .and_then(|value| value.as_str())
+                            .unwrap_or("GitHub project path is unresolved");
+                        format!("cannot scope branch link: {detail}")
+                    })?;
+            Ok(Some(LinkScope {
+                provider: "github".to_owned(),
                 project: config.repository().to_owned(),
             }))
         }

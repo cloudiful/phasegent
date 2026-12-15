@@ -48,6 +48,12 @@ impl WorktreeScope {
                 "worktree scope task instance must be a non-empty endpoint",
             ));
         }
+        if provider == "github" && instance != crate::providers::github::API {
+            return Err(WorktreeError::new(
+                "argument",
+                "invalid GitHub task instance",
+            ));
+        }
         scope.task_id = Some(task_id);
         scope.instance = Some(instance.to_owned());
         Ok(scope)
@@ -83,6 +89,15 @@ impl WorktreeScope {
             return Err(WorktreeError::new(
                 "argument",
                 "Forgejo worktree project must be canonical owner/repo",
+            ));
+        }
+        if provider == "github"
+            && !crate::providers::github::GithubConfig::new(crate::providers::github::API, project)
+                .is_ok_and(|config| config.repository() == project)
+        {
+            return Err(WorktreeError::new(
+                "argument",
+                "GitHub worktree project must be canonical owner/repo",
             ));
         }
         if provider == "gitlab"

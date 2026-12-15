@@ -18,6 +18,7 @@ use crate::policy::Role;
 use crate::providers::api::PhasegentError;
 use crate::providers::config::RedmineConfig;
 use crate::providers::forgejo::ForgejoConfig;
+use crate::providers::github::GithubConfig;
 use crate::providers::gitlab::GitlabConfig;
 use crate::providers::{IssueProvider, ProviderDispatcher, ProviderKind};
 use crate::task_identity::{
@@ -177,6 +178,7 @@ pub(crate) fn resolve_timer_route(issue: u64) -> Result<TimerTaskRoute, Phasegen
     let key = binding.key();
     match key.provider() {
         "forgejo" => Err(PhasegentError::not_supported("forgejo", "time tracking")),
+        "github" => Err(PhasegentError::not_supported("github", "time tracking")),
         "gitlab" => Err(PhasegentError::not_supported("gitlab", "time tracking")),
         "local" => Ok(TimerTaskRoute::Local),
         "redmine" => {
@@ -291,6 +293,24 @@ fn fields_match_context(
             }
             if let Some(base) = context.api_base.as_deref() {
                 let normalized = normalize_instance(ProviderKind::Forgejo, base, project)?;
+                if normalized != instance {
+                    return Ok(false);
+                }
+            }
+        }
+        "github" => {
+            if context.project_id.is_some() || context.close_status_id.is_some() {
+                return Err(config_error(
+                    "GitHub does not support --project-id or --close-status-id",
+                ));
+            }
+            if let Some(repository) = context.repository.as_deref()
+                && !repository.eq_ignore_ascii_case(project)
+            {
+                return Ok(false);
+            }
+            if let Some(base) = context.api_base.as_deref() {
+                let normalized = normalize_instance(ProviderKind::Github, base, project)?;
                 if normalized != instance {
                     return Ok(false);
                 }
@@ -591,6 +611,10 @@ fn pinned_provider(
                 .map(ProviderDispatcher::Forgejo)
                 .map_err(Into::into)
         }
+        "github" => {
+            ProviderDispatcher::github(role, GithubConfig::new(key.instance(), key.project())?)
+                .map_err(Into::into)
+        }
         "gitlab" => {
             let stored = runtime::load_gitlab_config(role)
                 .map_err(PhasegentError::config)?
@@ -710,6 +734,16 @@ fn key_from_provider(
             .map_err(PhasegentError::config)?;
             Ok(key)
         }
+        ProviderDispatcher::Github(github) => {
+            let key = TaskKey::new(
+                "github",
+                github.api_base(),
+                github.repository_scope(),
+                &number.to_string(),
+            )
+            .map_err(PhasegentError::config)?;
+            Ok(key)
+        }
         ProviderDispatcher::Gitlab(gitlab) => {
             let key = TaskKey::new(
                 "gitlab",
@@ -812,6 +846,15 @@ pub(crate) fn preflight_explicit_issue(
                 .ok_or_else(|| PhasegentError::auth("Forgejo role credential is not configured"))?;
             crate::providers::forgejo::ForgejoProvider::new(config, &token)
                 .map(ProviderDispatcher::Forgejo)?
+        }
+        ProviderKind::Github => {
+            context.validate(role)?;
+            let config = GithubConfig::resolve(
+                role,
+                context.api_base.as_deref(),
+                context.repository.as_deref(),
+            )?;
+            ProviderDispatcher::github(role, config)?
         }
         ProviderKind::Gitlab => {
             let config = GitlabConfig::resolve(

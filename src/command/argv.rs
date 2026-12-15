@@ -370,9 +370,10 @@ pub(crate) fn parse_outcome_for_caller(
         | Command::Plugin(_)
         | Command::Skill(_)
         | Command::Logs(_)
-        | Command::Issue(
-            IssueCommand::Bind { .. } | IssueCommand::Unbind { .. } | IssueCommand::StatusBranch,
-        ) => true,
+        | Command::Issue(IssueCommand::Unbind { .. } | IssueCommand::StatusBranch) => true,
+        Command::Issue(IssueCommand::Bind { .. }) => {
+            matches!(provider, None | Some(crate::providers::ProviderKind::Local))
+        }
         Command::ConfigSet { setting, .. } => crate::config_write::is_global_setting(setting),
         Command::ConfigClear { setting, .. } => crate::config_write::is_global_setting(setting),
         _ => false,

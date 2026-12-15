@@ -62,6 +62,9 @@ pub(crate) fn execute_project_with_caller(
             | ProviderKind::Forgejo
             | ProviderKind::Gitlab,
         ) => {}
+        Ok(ProviderKind::Github) => {
+            return super::provider_error(PhasegentError::not_supported("github", "project"));
+        }
         Err(error) => return super::provider_error(error),
     }
     let provider = match super::provider_for(

@@ -1147,7 +1147,7 @@ impl IssueStateReader for ConfiguredIssueStateReader {
             }
             (None, _) => {}
         }
-        if !matches!(provider, "forgejo" | "gitlab" | "local") {
+        if !matches!(provider, "forgejo" | "github" | "gitlab" | "local") {
             // Validate the explicit selection only to surface a conflict; the
             // configured endpoint is never historical ownership proof.
             scoped_instance(self.role, repo_path, provider, project, &self.context)?;
@@ -1386,6 +1386,31 @@ fn scoped_instance(
             }
             Ok(trusted.api_base().to_owned())
         }
+        "github" => {
+            let config = crate::providers::github::GithubConfig::new(
+                context
+                    .api_base
+                    .as_deref()
+                    .unwrap_or(crate::providers::github::API),
+                project,
+            )
+            .map_err(provider_lookup_error)?;
+            if config.repository() != project
+                || crate::remote::github_origin_at(repo_path)? != project
+                || context
+                    .repository
+                    .as_deref()
+                    .is_some_and(|r| !r.eq_ignore_ascii_case(project))
+                || context.project_id.is_some()
+                || context.close_status_id.is_some()
+            {
+                return Err(LookupError::new(
+                    LookupFailure::ScopeMismatch,
+                    "GitHub origin or selection does not attest the scoped repository",
+                ));
+            }
+            Ok(config.api_base().to_owned())
+        }
         "gitlab" => {
             let stored = runtime::load_gitlab_config(role)
                 .map_err(|error| format!("could not read the GitLab role instance: {error}"))?
@@ -1488,6 +1513,11 @@ fn scoped_provider(
             crate::providers::forgejo::ForgejoProvider::new(config, &token)
                 .map(ProviderDispatcher::Forgejo)
                 .map_err(provider_lookup_error)
+        }
+        "github" => {
+            let config = crate::providers::github::GithubConfig::new(&instance, project)
+                .map_err(provider_lookup_error)?;
+            ProviderDispatcher::github(role, config).map_err(provider_lookup_error)
         }
         "gitlab" => {
             let token = runtime::load_credential(role, "gitlab")
@@ -1762,7 +1792,7 @@ impl IssueStateReader for TaskAwareIssueStateReader {
                 ),
             )),
             (None, _) => {
-                if !matches!(provider, "forgejo" | "gitlab" | "local") {
+                if !matches!(provider, "forgejo" | "github" | "gitlab" | "local") {
                     // A sidecar with no instance cannot prove historical
                     // ownership through the configured endpoint. Validate the
                     // explicit selection only to surface a conflict, then keep.

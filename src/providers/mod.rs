@@ -2,6 +2,7 @@ pub mod api;
 pub mod config;
 pub mod dispatch;
 pub mod forgejo;
+pub mod github;
 pub mod gitlab;
 pub mod index;
 pub mod index_store;

@@ -13,8 +13,7 @@
 use crate::branch_links::store::{detach_many, link_many};
 use crate::branch_links::{
     DetachOutcome, IssueKey, LinkOutcome, LinkParams, LinkScope, UnknownState, checkout_root,
-    detect_default_branch, ensure_schema, issues_for_branch, read_origin_url, resolve_link_scope,
-    resolve_repo_key,
+    detect_default_branch, ensure_schema, issues_for_branch, read_origin_url, resolve_repo_key,
 };
 use crate::git_runner::{GitRunner, ProcessGitRunner};
 use crate::policy::Role;
@@ -53,11 +52,16 @@ fn repo_key(
 /// fallback.
 fn link_scope(
     role: Option<Role>,
-    provider: Option<ProviderKind>,
-    repository: Option<&str>,
-    project_id: Option<&str>,
+    context: &crate::cli::provider_context::ProviderContext,
 ) -> Result<LinkScope, serde_json::Value> {
-    match resolve_link_scope(role, provider, repository, project_id) {
+    match crate::branch_links::scope::resolve_link_scope_with_options(
+        role,
+        context.provider,
+        context.repository.as_deref(),
+        context.project_id.as_deref(),
+        context.api_base.as_deref(),
+        context.close_status_id.as_deref(),
+    ) {
         Ok(Some(scope)) => Ok(scope),
         Ok(None) => Err(scope_error(
             "cannot scope branch link: no provider is selected; pass --provider with \
@@ -88,10 +92,14 @@ pub(crate) fn execute_bind(
     issue_ids: &[u64],
 ) -> i32 {
     let provider = context.provider;
-    let repository = context.repository.as_deref();
-    let project_id = context.project_id.as_deref();
+    let adoption_role = match (provider, role) {
+        (None, _) => None,
+        (Some(ProviderKind::Local), _) => Some(Role::Orchestrator),
+        (Some(_), Some(role)) => Some(role),
+        (Some(_), None) => return crate::cli::managed_denial("issue bind"),
+    };
     let runner = ProcessGitRunner::new();
-    let scope = match link_scope(role, provider, repository, project_id) {
+    let scope = match link_scope(role, context) {
         Ok(scope) => scope,
         Err(error) => return crate::cli::structured_error(error, 1),
     };
@@ -183,8 +191,7 @@ pub(crate) fn execute_bind(
     // An explicit provider preflights every remote/local identity first, then
     // commits the whole binding/membership/link set in one immediate local
     // transaction. A later failure therefore leaves no partial adoption.
-    if provider.is_some() {
-        let adoption_role = role.unwrap_or(Role::Orchestrator);
+    if let Some(adoption_role) = adoption_role {
         let mut keys = Vec::with_capacity(issue_ids.len());
         for issue_id in issue_ids {
             match crate::cli::task_route::preflight_explicit_issue(
@@ -290,11 +297,8 @@ pub(crate) fn execute_unbind(
     context: &crate::cli::provider_context::ProviderContext,
     issue_ids: &[u64],
 ) -> i32 {
-    let provider = context.provider;
-    let repository = context.repository.as_deref();
-    let project_id = context.project_id.as_deref();
     let runner = ProcessGitRunner::new();
-    let scope = match link_scope(role, provider, repository, project_id) {
+    let scope = match link_scope(role, context) {
         Ok(scope) => scope,
         Err(error) => return crate::cli::structured_error(error, 1),
     };

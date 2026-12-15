@@ -17,7 +17,7 @@ use std::collections::BTreeMap;
 
 pub const SCHEMA_VERSION: u32 = 2;
 pub const ROLE_NAMES: &[&str] = &["admin", "orchestrator", "executor", "reviewer", "explore"];
-pub const CREDENTIAL_PROVIDERS: &[&str] = &["redmine", "forgejo", "gitlab"];
+pub const CREDENTIAL_PROVIDERS: &[&str] = &["redmine", "forgejo", "gitlab", "github"];
 
 /// The value kinds the configuration tree carries.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -460,6 +460,11 @@ pub struct RoleConfig {
         deserialize_with = "de_present"
     )]
     pub gitlab: Option<GitlabRoleConfig>,
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "de_present"
+    )]
+    pub github_repository: Option<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub credentials: BTreeMap<String, CredentialEntry>,
     #[serde(

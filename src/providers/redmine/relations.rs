@@ -38,6 +38,9 @@ pub(crate) fn execute(
         ProviderDispatcher::Forgejo(_) => {
             Err(PhasegentError::not_supported("forgejo", "issue relations"))
         }
+        ProviderDispatcher::Github(_) => {
+            Err(PhasegentError::not_supported("github", "issue relations"))
+        }
         ProviderDispatcher::Gitlab(_) => {
             Err(PhasegentError::not_supported("gitlab", "issue relations"))
         }
