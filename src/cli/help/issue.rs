@@ -13,6 +13,11 @@ pub(crate) fn normal_issue_commands() -> Vec<HelpRow<'static>> {
             &["issue", "get"],
         ),
         (
+            "snapshot",
+            "Export one issue as offline JSON (Operator only)",
+            &["issue", "snapshot"],
+        ),
+        (
             "search",
             Capability::IssueSearch.description(),
             &["issue", "search"],
@@ -119,6 +124,14 @@ pub(crate) fn issue_command_help_entry(command: &str) -> Option<(Capability, &'s
             "Usage: issue get <NUMBER> [<NUMBER>...] (at most 20, unique, positive)\n\nOne number returns the legacy single-issue object. Two or more return an {issues, errors} envelope: successes and per-number failures are collected side by side so one missing issue never discards the rest; the exit code is 0 only when every fetch succeeds. Index warming follows single-get policy. Gitea, GitHub and GitLab reads are live-only. Gitea uses --repository owner/repo or a matching origin on the role's trusted instance, including its deployment prefix. Pull requests are rejected. Linear reads live by team issue number (numeric id and number), requires the role’s linearTeamId UUID, ignores Git origin and uses only https://api.linear.app/graphql. Completed and canceled are closed. GitHub uses --repository owner/repo or a github.com HTTPS/SSH origin, rejects pull requests, and connects only to https://api.github.com.",
         ),
 
+        "snapshot" => (
+            Capability::IssueRead,
+            concat!(
+                "Usage: issue snapshot <NUMBER>\n\n",
+                "Unmanaged human Operator only. Supply one positive issue number. Use global provider selectors before issue to disambiguate. Normal config preparation and local provider store initialization may occur, as for issue get. No index warming.\n\n",
+                "Writes one compact phasegent.issue.v1 JSON object to stdout even in text mode: provider and issue number (string), title, state and body. Maximum 65536 UTF-8 bytes including the final newline; larger snapshots fail without truncation. No automatic files or model sharing. Review and redact secrets in free text before manually sharing with a model.",
+            ),
+        ),
         "search" => (
             Capability::IssueSearch,
             concat!(

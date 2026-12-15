@@ -140,6 +140,12 @@ pub(super) const CORE: &[CommandSpec] = &[
         ProviderScope::Any,
         &[
             leaf("get", "Read one or more issues", ACCESS_ISSUE_READ),
+            leaf_op(
+                "snapshot",
+                "Export one issue as offline JSON (Operator only)",
+                RoleAccess::OperatorOnly,
+                "issue snapshot",
+            ),
             leaf("search", "Search issues", ACCESS_ISSUE_SEARCH),
             leaf("create", "Create an issue", ACCESS_ISSUE_CREATE),
             leaf(

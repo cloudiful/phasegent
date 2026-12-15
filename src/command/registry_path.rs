@@ -58,6 +58,7 @@ pub(crate) fn command_path(command: &Command) -> Option<Vec<&'static str>> {
 fn issue_name(command: &IssueCommand) -> &'static str {
     match command {
         IssueCommand::Get { .. } | IssueCommand::GetBatch { .. } => "get",
+        IssueCommand::Snapshot { .. } => "snapshot",
         IssueCommand::Search { .. } => "search",
         IssueCommand::Create { .. } => "create",
         IssueCommand::Update { .. } => "update",

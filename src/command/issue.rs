@@ -18,6 +18,16 @@ pub(crate) fn parse_issue(args: &[String]) -> Result<Command, String> {
     }
     match name.unwrap() {
         "get" => parse_issue_get(args),
+        "snapshot" => {
+            let [_, raw] = args else {
+                return Err("issue snapshot requires exactly one issue number".to_owned());
+            };
+            let number = raw
+                .parse::<std::num::NonZeroU64>()
+                .map_err(|_| "issue snapshot requires a positive issue number")?
+                .get();
+            Ok(Command::Issue(IssueCommand::Snapshot { number }))
+        }
         "search" => parse_issue_search(args),
         "create" => {
             validate_create_options(args)?;

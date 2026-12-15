@@ -7,6 +7,7 @@ use crate::providers::{IssueProvider, ProviderKind};
 
 #[path = "issue_search.rs"]
 mod issue_search;
+mod snapshot;
 // Issue 628 P4: provider-scoped create/link/switch helpers live next to
 // the create arm they belong to; `execute_issue` only dispatches.
 #[path = "issue/create_branch.rs"]
@@ -76,7 +77,15 @@ pub(crate) fn execute_issue_with_caller(
         );
     }
     let capability = match &command {
-        IssueCommand::Get { .. } | IssueCommand::GetBatch { .. } => Capability::IssueRead,
+        IssueCommand::Snapshot { .. } if caller != CallerContext::Operator => {
+            return super::structured_error(
+                serde_json::json!({"kind":"permission", "message":"issue snapshot requires an unmanaged Operator"}),
+                3,
+            );
+        }
+        IssueCommand::Snapshot { .. }
+        | IssueCommand::Get { .. }
+        | IssueCommand::GetBatch { .. } => Capability::IssueRead,
         IssueCommand::Search { .. } => Capability::IssueSearch,
         IssueCommand::Create { .. } => Capability::IssueCreate,
         IssueCommand::Update { .. } => Capability::IssueUpdateBody,
@@ -149,6 +158,10 @@ pub(crate) fn execute_issue_with_caller(
             options,
         );
     }
+    let (command, export_snapshot) = match command {
+        IssueCommand::Snapshot { number } => (IssueCommand::Get { number }, true),
+        other => (other, false),
+    };
     let route_context = super::provider_context::ProviderContext::from_parts(
         provider_kind,
         api_base,
@@ -195,12 +208,7 @@ pub(crate) fn execute_issue_with_caller(
     // binding refuses without touching the writable store, schema,
     // migrations, credentials or the network.
     if !is_routed
-        && let Some(number) = match &command {
-            IssueCommand::Update { number, .. }
-            | IssueCommand::Close { number, .. }
-            | IssueCommand::Get { number } => Some(*number),
-            _ => None,
-        }
+        && let Some(number) = routed_number
         && let Err(error) = super::scope_guard::preflight_issue_scope(role, &route_context, number)
     {
         return super::provider_error(error);
@@ -325,6 +333,7 @@ pub(crate) fn execute_issue_with_caller(
                 capability.operation(),
             )),
         },
+        IssueCommand::Snapshot { .. } => unreachable!("snapshots use single issue get"),
         IssueCommand::Get { number } => match provider.get_issue(number) {
             Ok(summary) => {
                 // Single-number scope guard (issue 394): Redmine verifies
@@ -344,6 +353,9 @@ pub(crate) fn execute_issue_with_caller(
                         )
                 {
                     return super::provider_error(error);
+                }
+                if export_snapshot {
+                    return snapshot::print(provider.kind().as_str(), number, &summary);
                 }
                 issue_search::warm_single_summary(&provider, &summary, "issue get");
                 super::print_json(&summary)
