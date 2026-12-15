@@ -195,7 +195,12 @@ pub const ROLE_ENV: &str = "PHASEGENT_ROLE";
 /// downgrading. The host marker is classification-only and never binds a
 /// worktree identity (see `src/worktree/session.rs`).
 pub fn session_present() -> bool {
-    std::env::var_os(SESSION_ENV).is_some() || std::env::var_os(HOST_SESSION_ENV).is_some()
+    std::env::var_os(SESSION_ENV).is_some()
+        || std::env::var_os(HOST_SESSION_ENV).is_some()
+        || std::env::var_os("PI_SESSION_ID").is_some()
+        || std::env::var_os("PI_SESSION_FILE").is_some()
+        || std::env::var("AI_AGENT").as_deref() == Ok("pi")
+        || std::env::var("PI_CODING_AGENT").as_deref() == Ok("true")
 }
 
 /// Resolve the legacy `PHASEGENT_ROLE` variable with Unix raw-value
@@ -240,6 +245,10 @@ pub fn legacy_role_marker_present() -> bool {
         Some(raw) => raw.to_str().is_some_and(|value| !value.trim().is_empty()),
         None => false,
     }
+}
+
+pub(crate) fn managed_marker_present() -> bool {
+    session_present() || legacy_role_marker_present()
 }
 
 /// Whether `session_env` as injected by tests marks a managed session.
