@@ -43,7 +43,37 @@ mod worktree_cli_tests;
 #[cfg(test)]
 mod plugin_tests;
 
+#[cfg(target_os = "linux")]
+fn check_pi_metadata() -> i32 {
+    use rustix::fs::{FileType, OFlags, fcntl_getfl, flistxattr_query, fstat};
+    use std::io::{Write, stdin, stdout};
+
+    let file = stdin();
+    if fstat(&file).is_ok_and(|stat| FileType::from_raw_mode(stat.st_mode).is_file())
+        && fcntl_getfl(&file).is_ok_and(|flags| !flags.intersects(OFlags::ACCMODE | OFlags::PATH))
+        && flistxattr_query(&file) == Ok(0)
+        && stdout()
+            .write_all(b"phasegent:pi:metadata:v1:empty\n")
+            .is_ok()
+    {
+        0
+    } else {
+        1
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    #[cfg(target_os = "linux")]
+    if args
+        .first()
+        .is_some_and(|arg| arg == "__pi_check_metadata_v1")
+    {
+        std::process::exit(if args.len() == 1 {
+            check_pi_metadata()
+        } else {
+            1
+        });
+    }
     std::process::exit(cli::run(args));
 }
