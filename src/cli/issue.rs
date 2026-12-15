@@ -17,6 +17,28 @@ mod create_branch;
 #[path = "sync.rs"]
 pub(crate) mod sync;
 
+fn remote_only_github(kind: ProviderKind, repository: Option<&str>) -> bool {
+    if kind != ProviderKind::Github || repository.is_none() {
+        return false;
+    }
+    let Ok(cwd) = std::env::current_dir() else {
+        return false;
+    };
+    if !cwd.ancestors().all(|dir| matches!(dir.join(".git").symlink_metadata(), Err(e) if e.kind() == std::io::ErrorKind::NotFound)) {
+        return false;
+    }
+    std::process::Command::new("git")
+        .args(["rev-parse", "--git-dir"])
+        .env("LC_ALL", "C")
+        .env("GIT_DISCOVERY_ACROSS_FILESYSTEM", "1")
+        .output()
+        .is_ok_and(|out| {
+            out.status.code() == Some(128)
+                && out.stderr.trim_ascii()
+                    == b"fatal: not a git repository (or any of the parent directories): .git"
+        })
+}
+
 #[allow(dead_code)]
 pub(crate) fn execute_issue(
     role_value: Option<Role>,
@@ -437,6 +459,7 @@ pub(crate) fn execute_issue_with_caller(
                     // issue; it reports an actionable adoption warning.
                     let mut created_task: Option<crate::task_identity::TaskBinding> = None;
                     match super::task_route::persist_created_issue(&provider, summary.number) {
+                        Ok((_, false)) if remote_only_github(provider_kind, repository) => {}
                         Ok((binding, repo_associated)) => {
                             super::report_local_warnings(
                                 "issue create",
@@ -806,7 +829,9 @@ pub(crate) fn execute_issue_with_caller(
                     // unscoped compatibility pass, because its history may
                     // carry NULL scope that the scoped pass cannot prove; a
                     // routed close never runs that pass and stays exact-only.
-                    if let Some(scope) = scoped_release.as_ref() {
+                    if let Some(scope) = scoped_release.as_ref()
+                        && !remote_only_github(provider_kind, repository)
+                    {
                         let closure = match &routed_task {
                             Some(_) => {
                                 let mut selection = route_context.clone();

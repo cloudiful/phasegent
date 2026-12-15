@@ -1,4 +1,4 @@
-use super::{GithubProvider, invalid, matches_url, positive, send};
+use super::{GithubProvider, invalid, matches_url, positive};
 use crate::pagination::PageRequest;
 use crate::providers::api::{
     IssueSearchItem, IssueSearchOptions, IssueSearchResult, IssueSummaryPage, PhasegentError,
@@ -72,42 +72,63 @@ impl GithubProvider {
                     "GitHub scoped query exceeds 256 characters",
                 ));
             }
-            let http = self
-                .client
-                .get(format!("{}/search/issues", self.api_base()))
-                .query(&[("q", query)])
-                .query(&[("page", page.page), ("per_page", page.limit)]);
-            let (response, _) = send(http, OP, 200)?;
-            if response["incomplete_results"].as_bool() != Some(false) {
-                return Err(PhasegentError::pagination(OP, "GitHub search incomplete"));
-            }
-            let total = response["total_count"]
-                .as_u64()
-                .ok_or_else(|| invalid(OP))?;
-            if total > CAP as u64 {
-                return Err(cap_error());
-            }
-            let total = total as usize;
-            let rows = response["items"].as_array().ok_or_else(|| invalid(OP))?;
-            if rows.len() != total.saturating_sub(request.offset()).min(page.limit) {
-                return Err(PhasegentError::pagination(
-                    OP,
-                    "inconsistent GitHub search count",
-                ));
-            }
-            let mut ids = HashSet::new();
-            for row in rows {
-                let issue = self.summary(row, None, OP)?;
-                if !ids.insert(issue.id)
-                    || !numbers.insert(issue.number)
-                    || (state != "all" && issue.state != state)
-                {
-                    return Err(invalid(OP));
+            let mut retried = false;
+            loop {
+                let http = self
+                    .client
+                    .get(format!("{}/search/issues", self.api_base()))
+                    .query(&[("q", &query)])
+                    .query(&[("page", page.page), ("per_page", page.limit)]);
+                let (response, _) = self.scan_get(http, OP)?;
+                if response["incomplete_results"].as_bool() != Some(false) {
+                    return Err(PhasegentError::pagination(OP, "GitHub search incomplete"));
                 }
-                page.items.push(issue);
+                let total = response["total_count"]
+                    .as_u64()
+                    .ok_or_else(|| invalid(OP))?;
+                if total > CAP as u64 {
+                    return Err(cap_error());
+                }
+                let total = total as usize;
+                let rows = response["items"].as_array().ok_or_else(|| invalid(OP))?;
+                if rows.len() != total.saturating_sub(request.offset()).min(page.limit) {
+                    return Err(PhasegentError::pagination(
+                        OP,
+                        "inconsistent GitHub search count",
+                    ));
+                }
+                let mut ids = HashSet::new();
+                for row in rows {
+                    let issue = self.summary(row, None, OP)?;
+                    if !ids.insert(issue.id) || !numbers.insert(issue.number) {
+                        return Err(invalid(OP));
+                    }
+                    page.items.push(issue);
+                }
+                if let Some(stale) = page
+                    .items
+                    .iter()
+                    .find(|issue| state != "all" && issue.state != state)
+                {
+                    if retried {
+                        return Err(PhasegentError::pagination(
+                            OP,
+                            &format!(
+                                "GitHub search index inconsistent after retry: expected {state}, issue #{} returned {}; retry later",
+                                stale.number, stale.state
+                            ),
+                        ));
+                    }
+                    retried = true;
+                    page.items.clear();
+                    numbers.clear();
+                    std::thread::sleep(std::time::Duration::from_millis(150));
+                    continue;
+                }
+                page.total_count = Some(total);
+                page.has_more = request.offset() + page.items.len() < total;
+                break;
             }
-            page.total_count = Some(total);
-            page.has_more = request.offset() + page.items.len() < total;
         } else {
             let mut skip = request.offset();
             let repository_url = format!("{}/repos/{}", self.api_base(), self.repository_scope());
@@ -115,7 +136,7 @@ impl GithubProvider {
                 let number = positive(row, "number", OP)?;
                 if !numbers.insert(number)
                     || !matches_url(row, "repository_url", &repository_url)
-                    || (state != "all" && row["state"] != state)
+                    || !matches!(row["state"].as_str(), Some("open" | "closed"))
                 {
                     return Err(invalid(OP));
                 }
@@ -126,6 +147,9 @@ impl GithubProvider {
                     return Ok(false);
                 }
                 let issue = self.summary(row, None, OP)?;
+                if state != "all" && issue.state != state {
+                    return Ok(false);
+                }
                 if skip > 0 {
                     skip -= 1;
                 } else if page.items.len() < page.limit {
@@ -136,6 +160,7 @@ impl GithubProvider {
                 Ok(page.has_more)
             })?;
         }
+        self.remaining(OP)?;
         Ok(page)
     }
 }
