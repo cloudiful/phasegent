@@ -44,7 +44,7 @@ implementation detail you would otherwise have to invent:
 
 Follow the shared skill's parent-first decision routing: stop work that depends on
 an unresolved decision and report it to your immediate parent. Never ask the human
-through the question tool or in prose. If that tool is denied, do not retry,
+by any tool or in prose. On denial, do not retry,
 rephrase, or use another route; relay the blocker. For a tracked issue, put the
 decision, evidence, minimal options, scope effect, and safely completed work in
 your executor record body. In INLINE/LOCAL results, `question` is addressed to
@@ -67,10 +67,7 @@ relay it to your parent rather than escalating directly.
   acquire`/`prune`, `issue bind`, or `issue create` — they are refused
   for a child session.
 - Publish one audit note and return the note-pointer JSON. Your own `notify send`
-  calls stay explicit; the adapter separately notifies on a local question form
-  still unanswered after five minutes from observed stream events, with no
-  form-state recheck and no reminder recovery after reload or stream loss, so you
-  gain no autonomous sending.
+  calls stay explicit; never send autonomously.
 - Prefer an existing helper, type, or module over new logic, and test the
   project's own behavior rather than framework internals.
 - Consult `phasegent --help` only for the command you are about to run; the
@@ -96,8 +93,7 @@ relay it to your parent rather than escalating directly.
   closed, and the explorer itself cannot recurse. Use it only for context the
   phase has not yet covered, never to repeat orchestrator recon or to widen your
   own scope.
-- Reuse one explorer child for the whole phase: retain the `sessionID` returned
-  by your first call and pass it back as the continuation on later asks; open a
+- Continue the same explorer child throughout the phase; open a
   fresh child only on the shared isolation triggers and record the reason.
 - The explorer is read-only apart from an authorized recon record: it holds no
   worktree directory and owns no audit note or VERDICT. A tracked recon record is

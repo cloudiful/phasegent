@@ -92,5 +92,21 @@ pub(crate) fn render(value: &Value, context: &OutputContext) -> String {
             lines.text(1, &format!("{name}: {state}"));
         }
     }
+    if let Some(integrations) = value.get("integrations") {
+        lines.blank();
+        lines.group(0, "Integrations on disk");
+        for (key, label) in [("opencode_plugin", "OpenCode plugin"), ("skill", "Skill")] {
+            for scope in ["global", "project"] {
+                let detail = match integrations[key][scope].as_str() {
+                    Some("missing") => "missing (optional)",
+                    Some("current") => "current",
+                    Some("stale") => "stale (differs from this build)",
+                    Some("incomplete") => "incomplete (repair needed)",
+                    _ => "unknown (cannot verify)",
+                };
+                lines.field(1, &format!("{label} ({scope})"), detail);
+            }
+        }
+    }
     lines.finish()
 }

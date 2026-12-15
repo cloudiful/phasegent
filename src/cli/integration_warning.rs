@@ -12,7 +12,8 @@ use std::io::Read;
 use std::path::Path;
 
 /// One installed copy of an integration artifact.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
 pub(crate) enum SlotStatus {
     /// The slot holds no copy at all.
     Missing,
@@ -76,13 +77,8 @@ pub(crate) fn classify_bytes(observed: &[u8], expected: &[u8]) -> SlotStatus {
     SlotStatus::Stale
 }
 
-/// Whether the head of a file is exactly the managed marker.
-///
-/// Ownership is decided on the marker bytes alone, so a foreign body is never
-/// read past its marker.
-pub(crate) fn owns_managed_copy(head: &[u8], marker: &[u8]) -> bool {
-    head == marker
-}
+#[cfg(test)]
+use crate::plugin::owns_managed_copy;
 
 /// Whether the observed skill marker file equals the expected bytes in full.
 ///
@@ -271,7 +267,7 @@ fn warn() {
 }
 
 /// Observe the plugin and the skill in the global and the project scope.
-fn observe() -> Vec<Observation> {
+pub(super) fn observe() -> Vec<Observation> {
     let current = std::env::current_dir().ok();
     vec![
         Observation {
@@ -311,8 +307,29 @@ fn plugin_global() -> SlotStatus {
     }
 }
 
+fn check_root(root: &Path) -> Result<(), SlotStatus> {
+    let mut path = std::path::PathBuf::new();
+    for component in root.components() {
+        path.push(component);
+        if matches!(component, std::path::Component::Prefix(_)) {
+            continue;
+        }
+        match std::fs::symlink_metadata(&path) {
+            Ok(metadata) if metadata.is_dir() => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Err(SlotStatus::Missing);
+            }
+            _ => return Err(SlotStatus::Unknown),
+        }
+    }
+    Ok(())
+}
+
 /// The plugin slot inside one plugin directory.
 fn plugin_slot(dir: &Path) -> SlotStatus {
+    if let Err(status) = check_root(dir) {
+        return status;
+    }
     let path = dir.join(crate::plugin::PLUGIN_FILENAME);
     let metadata = match std::fs::symlink_metadata(&path) {
         Ok(metadata) => metadata,
@@ -323,20 +340,11 @@ fn plugin_slot(dir: &Path) -> SlotStatus {
     if metadata.file_type().is_symlink() || !metadata.is_file() {
         return SlotStatus::Unknown;
     }
-    let marker = crate::plugin::managed_marker_bytes();
     // Ownership is decided on the marker bytes alone, so a foreign body is
     // never read.
-    let head = match read_bounded(&path, marker.len()) {
-        Some(head) => head,
-        None => return SlotStatus::Unknown,
-    };
-    if !owns_managed_copy(&head, marker) {
-        return SlotStatus::Unknown;
-    }
-    let expected = crate::plugin::embedded_adapter_bytes();
-    match read_bounded(&path, expected.len() + 1) {
-        Some(observed) => classify_bytes(&observed, expected),
-        None => SlotStatus::Unknown,
+    match crate::plugin::read_managed(&path) {
+        Ok(Some(observed)) => classify_bytes(&observed, crate::plugin::embedded_adapter_bytes()),
+        _ => SlotStatus::Unknown,
     }
 }
 
@@ -350,6 +358,9 @@ fn skill_global() -> SlotStatus {
 
 /// The skill slot inside one skills root.
 fn skill_slot(root: &Path) -> SlotStatus {
+    if let Err(status) = check_root(root) {
+        return status;
+    }
     let directory = root.join(crate::skill_install::SKILL_DIR_NAME);
     let metadata = match std::fs::symlink_metadata(&directory) {
         Ok(metadata) => metadata,
@@ -380,11 +391,15 @@ fn skill_slot(root: &Path) -> SlotStatus {
     for file in crate::skill_install::bundled_files() {
         let path = directory.join(file.relative);
         // A symlinked subdirectory or file is never followed.
-        if let Some(parent) = path.parent()
-            && let Ok(parent_metadata) = std::fs::symlink_metadata(parent)
-            && (parent_metadata.file_type().is_symlink() || !parent_metadata.is_dir())
-        {
-            return SlotStatus::Unknown;
+        if let Some(parent) = path.parent() {
+            match std::fs::symlink_metadata(parent) {
+                Ok(metadata) if metadata.is_dir() => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    incomplete = true;
+                    continue;
+                }
+                _ => return SlotStatus::Unknown,
+            }
         }
         let metadata = match std::fs::symlink_metadata(&path) {
             Ok(metadata) => metadata,

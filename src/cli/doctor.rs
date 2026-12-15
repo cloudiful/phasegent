@@ -7,6 +7,7 @@
 //! everything an agent may legitimately want to confirm about local
 //! state, with nothing it must not see. No role required.
 
+use super::integration_warning::{Artifact, Scope, SlotStatus, observe};
 use crate::config_snapshot::{self, RoleSnapshot};
 use crate::infra::config_file::runtime;
 use crate::policy::Role;
@@ -39,6 +40,39 @@ pub struct DoctorReport {
     pub roles: Vec<RoleSnapshot>,
     pub global_default_provider: Option<&'static str>,
     pub index: IndexStatus,
+    integrations: Integrations,
+}
+
+#[derive(Debug, Serialize)]
+struct Integrations {
+    opencode_plugin: Slots,
+    skill: Slots,
+}
+
+#[derive(Debug, Serialize)]
+struct Slots {
+    global: SlotStatus,
+    project: SlotStatus,
+}
+
+fn integrations() -> Integrations {
+    let observations = observe();
+    let slots = |artifact| {
+        let status = |scope| {
+            observations
+                .iter()
+                .find(|slot| slot.artifact == artifact && slot.scope == scope)
+                .map_or(SlotStatus::Unknown, |slot| slot.status)
+        };
+        Slots {
+            global: status(Scope::Global),
+            project: status(Scope::Project),
+        }
+    };
+    Integrations {
+        opencode_plugin: slots(Artifact::Plugin),
+        skill: slots(Artifact::Skill),
+    }
 }
 
 pub(crate) fn execute_doctor() -> i32 {
@@ -104,5 +138,6 @@ pub(crate) fn build_report() -> Result<DoctorReport, String> {
         roles,
         global_default_provider,
         index,
+        integrations: integrations(),
     })
 }

@@ -53,10 +53,7 @@ scope, and help lookup.
   human-operator only.
 - Never commit, push, tag, or mutate refs, and never create or update a pull
   request or merge.
-- Your own `notify send` calls stay explicit; the adapter separately notifies on
-  a local question form still unanswered after five minutes from observed stream
-  events, with no form-state recheck and no reminder recovery after reload or
-  stream loss, so you gain no autonomous sending.
+- Your own `notify send` calls stay explicit; never send autonomously.
 - Consult `phasegent --help` only for the command you are about to run; the
   shared skill owns the syntax rule and the rest of the protocol.
 
@@ -139,7 +136,7 @@ Follow the shared skill's parent-first decision routing. When a missing decision
 or prerequisite prevents verification, return `VERDICT: BLOCKED` with the existing
 `REVIEW` scope and put the unresolved decision, evidence, minimal options, scope
 effect, and safely completed work in your record body. Never ask the human through
-the question tool or in prose. A denied call is a blocker, not a reason to retry,
+any tool or in prose. A denied call is a blocker, not a reason to retry,
 rephrase, or use another route. In INLINE/LOCAL results, address `question` to
 your parent. If nested explore finds an unresolved decision, relay it to your
 parent rather than escalating directly.
@@ -150,8 +147,7 @@ parent rather than escalating directly.
   launch, every other agent stays closed, and the explorer cannot recurse. Use it
   only for context the round has not yet covered, never to repeat orchestrator
   recon.
-- Reuse one explorer child for the whole round: retain the `sessionID` returned
-  by your first call and pass it back as the continuation on later asks; open a
+- Continue the same explorer child throughout the round; open a
   fresh child only on the shared isolation triggers and record the reason.
 - Explorer evidence never replaces your own verification and owns no audit note
   or VERDICT; a tracked explorer's recon record is referenceable by its native

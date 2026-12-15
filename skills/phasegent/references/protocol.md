@@ -20,38 +20,32 @@ command you are about to run and defer every other help until it is selected.
 Never copy a flag table into a plan, a note, or a delegation; a child acts only
 under its own role.
 
-## OpenCode adaptation
+## Host boundary
 
-- The `orchestrator` agent is `mode: primary` and loads this skill with
-  `use_skill phasegent`; it dispatches `explore`, `executor`, and `reviewer`
-  as subagents, and repeatable prompts run via `/orchestrate` and `/review`.
-  A host loads the installed or injected artifact it has, so verify that copy
-  instead of assuming an existing session adopts edited bytes.
-- `phasegent skill install` is this skill's deployment channel. It writes one
-  `phasegent` directory (`SKILL.md` plus `references/`) into the agent home
-  skills root (`~/.agents/skills` by default, `.agents/skills` with
-  `--project`), so the host's normal filesystem skill discovery owns it. The
-  plugin does not register a duplicate embedded skill; it only prepends a short
-  routing/safety hint to each protocol agent. A plugin-only user with no
-  installed skill sees that hint and runs `phasegent skill install`.
-- Session and worktree wiring is automatic — the adapter owns the session
-  identity, a child session inherits its parent's worktree on its first call, and
-  relative paths land there while absolute paths pass through untouched. Never run
-  `worktree acquire`, `issue bind`, or `issue create` by hand from a child role,
-  and never pass a worktree path between sessions.
-- The loose plan-markdown fallback lives in `.opencode/plans/*.md`.
+Only the broker establishes role identity. Missing host capabilities block
+dependent work; never simulate a role or bypass a restriction. Children never
+run `worktree acquire`, `issue bind`, or `issue create`. Never pass a worktree
+path between sessions. Use the loose plan-markdown fallback only under the
+tracking rules below.
 
 ## Reconnaissance delegation
 
 Reconnaissance is delegated, never inlined, and the native `explore` subagent is
-the only backend: the host launches it with `task(explore)` under its own
-read-only tool policy, and it reads inside the OpenCode session's own directory.
+the only backend: launch it under the host's read-only policy in its own
+session directory. If unavailable, stop rather than substitute another route.
 It never binds a phasegent issue or worktree. Under a tracking mode a parent may
 authorize the explorer to publish its brief as a recon record
 (`record create --recon <label> --key <token> --authorized`) and
 take back only a minimal recon pointer; under `INLINE` the explorer returns the
 brief directly. Who reads never changes what a role may do, and a recorded recon
 conclusion is evidence — never scope, architecture, or authorization.
+
+Reuse one explorer per parent session (per phase for executors, per round for
+reviewers). A new topic alone never warrants isolation. Open a fresh child only
+for an explicit request for isolated, fresh or independent context, conflicting
+independent evidence requiring a clean read, or saturated or contaminated
+context. Record the trigger and reason; isolated children establish their own
+evidence without inheriting prior reads.
 
 ## When to use this skill
 
@@ -137,8 +131,8 @@ never changes the contract, so a small executor is held to exactly the same one.
 
 ## Parent-first decision routing
 
-Only the primary orchestrator may ask the human, using the question tool. Executor,
-reviewer, and explore children never ask the human through that tool or in prose.
+Only the primary orchestrator may ask the human via the host's approved channel.
+Executor, reviewer, and explore children never ask by any tool or in prose.
 When an unresolved decision or prerequisite blocks work, stop the dependent work
 and report it to the immediate parent. A denied question call is a blocker: never
 retry, rephrase, or use another route to ask. Prompt guidance is not enforcement;
@@ -418,13 +412,8 @@ cancellation; a reopen moves it back to `Open`.
   both return page 1 with up to 50 entries by default. Request successive pages
   when a task requires the complete collection. The OpenCode directory readers do
   this traversal and reject incomplete results.
-- `notify send` runs on explicit invocation; the OpenCode adapter automatically
-  invokes it once for a local pending question form still unanswered after five
-  minutes, using the current notification settings and subject to ambient caller
-  policy. Reply, cancellation, session deletion, disposal, or event-stream loss
-  cancels a pending reminder. Eligibility relies only on observed stream events:
-  no authoritative form-state recheck is available, and in-memory timers are
-  discarded on reload or stream loss without recovery.
+- `notify send` requires explicit invocation by an authorized role. Host reminders
+  never authorize autonomous sending by agents.
 - `issue upload-attachment` rejects uniformly as not-supported, before any file,
   network, or credential access.
 
