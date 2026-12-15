@@ -1,23 +1,23 @@
 import { runChild } from "./child.js";
-import { createExplore } from "./explore.js";
+import { createDelegation } from "./delegation.js";
 import { createPiIdentity } from "./identity.js";
 import { createTool, hostConflict } from "./tools.js";
 
 export default function phasegent(pi) {
   const identity = createPiIdentity();
-  const explore = createExplore(runChild, hostConflict);
+  const delegation = createDelegation(runChild, hostConflict);
   function revoke() {
-    explore.cancel();
+    delegation.clear();
     identity.revoke();
   }
   pi.on("session_start", revoke);
   pi.on("session_shutdown", revoke);
   pi.on("model_select", () => {
-    explore.cancel();
+    delegation.clear();
     identity.cancelPending();
   });
   pi.registerCommand("phasegent", {
-    description: "Phasegent read access: status (default), authorize, revoke",
+    description: "Phasegent: status (default), authorize, revoke, cancel, apply <proposalId>",
     async handler(args, ctx) {
       const action = args.trim();
       let message = "";
@@ -32,16 +32,23 @@ export default function phasegent(pi) {
         }
       } else if (action === "revoke") {
         revoke();
+      } else if (action === "cancel") {
+        delegation.cancel();
+      } else if (action.startsWith("apply ")) {
+        const applied = await delegation.apply(action.slice(6), ctx);
+        ctx.ui.notify(applied ? "Proposal applied to one file." : "Application declined or unavailable. Check /phasegent status.",
+          applied ? "info" : "warning");
+        return;
       } else if (action && action !== "status") {
-        message = "Use /phasegent [authorize|revoke]. ";
+        message = "Use /phasegent [status|authorize|revoke|cancel|apply <proposalId>]. ";
       }
       const status = identity.isAuthorized(ctx) ? "authorized" : "not authorized";
       ctx.ui.notify(
-        `${message}Phasegent: ${status}. Read-only issues, comments and records for this persisted primary TUI session only. No shell roles. Snapshot Explore requires separate approval each time.`,
+        `${message}Phasegent: ${status}. Read-only issues, comments and records for this persisted primary TUI session only. No shell roles. Each delegation requires separate approval. ${delegation.status(ctx)}`,
         message ? "warning" : "info",
       );
     },
   });
   pi.registerTool(createTool(identity));
-  pi.registerTool(explore.tool);
+  for (const tool of delegation.tools) pi.registerTool(tool);
 }

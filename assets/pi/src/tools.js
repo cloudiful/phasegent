@@ -43,6 +43,16 @@ function executable(cwd) {
   throw new Error("Phasegent CLI unavailable");
 }
 
+export function metadataExecutable(cwd) {
+  const path = executable(cwd);
+  const file = realpathSync(path);
+  if (!outside(cwd, path) || !outside(realpathSync(cwd), file) || !statSync(file).isFile()) {
+    throw new Error("Phasegent CLI unavailable");
+  }
+  accessSync(file, constants.X_OK);
+  return file;
+}
+
 function argumentsFor(params) {
   const invalid = new Error("Invalid Phasegent read parameters");
   if (!params || typeof params !== "object" || Array.isArray(params)) throw invalid;

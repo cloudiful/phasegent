@@ -19,8 +19,10 @@ this one and load on demand.
   If either reference is missing, stop and ask a human to refresh the skill
   from a trusted shell. Do not run the installer in Codex.
 - In OpenCode, read `references/opencode.md` next for native execution.
-- In Pi, read `references/pi.md` next. Provider reads and separately
-  confirmed snapshot Explore do not select a session role.
+- In Pi, read `references/pi.md` next. Follow it for provider reads,
+  tool-free snapshot questions, edit proposals, advisory review and
+  user-confirmed application. Pi SDK child roles are local tasks, not
+  broker identities or tracked phase assignments.
 - Host detection does not establish identity. On unsupported hosts never
   simulate roles or bypass missing capabilities; stop dependent work.
 - In OpenCode, then read only your broker-confirmed role:
