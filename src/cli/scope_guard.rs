@@ -143,6 +143,14 @@ pub(crate) fn resolved_scope_read_only(
             )?;
             Ok(Some(("forgejo", config.repository().to_owned())))
         }
+        ProviderKind::Gitea => {
+            let config = crate::providers::gitea::GiteaConfig::resolve(
+                role,
+                context.api_base.as_deref(),
+                context.repository.as_deref(),
+            )?;
+            Ok(Some(("gitea", config.repository().to_owned())))
+        }
         ProviderKind::Github => {
             let config = GithubConfig::resolve(
                 role,
@@ -173,6 +181,7 @@ pub(crate) fn resolved_scope_read_only(
 fn resolved_scope(provider: &ProviderDispatcher) -> Option<(&'static str, &str)> {
     match provider {
         ProviderDispatcher::Forgejo(forgejo) => Some(("forgejo", forgejo.repository_scope())),
+        ProviderDispatcher::Gitea(gitea) => Some(("gitea", gitea.repository_scope())),
         ProviderDispatcher::Github(github) => Some(("github", github.repository_scope())),
         ProviderDispatcher::Gitlab(gitlab) => Some(("gitlab", gitlab.repository_scope())),
         ProviderDispatcher::Redmine(redmine) => redmine

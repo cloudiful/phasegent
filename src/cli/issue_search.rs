@@ -63,7 +63,9 @@ pub(crate) fn warm_single_summary(
 ) {
     if matches!(
         provider,
-        ProviderDispatcher::Github(_) | ProviderDispatcher::Gitlab(_)
+        ProviderDispatcher::Gitea(_)
+            | ProviderDispatcher::Github(_)
+            | ProviderDispatcher::Gitlab(_)
     ) {
         return;
     }
@@ -113,7 +115,9 @@ pub(crate) fn warm_search_page(
 ) {
     if matches!(
         provider,
-        ProviderDispatcher::Github(_) | ProviderDispatcher::Gitlab(_)
+        ProviderDispatcher::Gitea(_)
+            | ProviderDispatcher::Github(_)
+            | ProviderDispatcher::Gitlab(_)
     ) {
         return;
     }
@@ -393,6 +397,8 @@ fn fallback_allowed(
         return false;
     };
     has_scope
+        && resolved_kind != ProviderKind::Gitea
+        && explicit_kind != Some(ProviderKind::Gitea)
         && resolved_kind != ProviderKind::Github
         && explicit_kind != Some(ProviderKind::Github)
         && resolved_kind != ProviderKind::Gitlab
@@ -400,7 +406,9 @@ fn fallback_allowed(
         && !provider.is_some_and(|provider| {
             matches!(
                 provider,
-                ProviderDispatcher::Github(_) | ProviderDispatcher::Gitlab(_)
+                ProviderDispatcher::Gitea(_)
+                    | ProviderDispatcher::Github(_)
+                    | ProviderDispatcher::Gitlab(_)
             )
         })
 }

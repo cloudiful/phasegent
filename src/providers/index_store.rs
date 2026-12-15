@@ -120,6 +120,10 @@ pub fn provider_scope(
             IssueIndexScope::new("forgejo", provider.repository_scope())
                 .map_err(PhasegentError::config)
         }
+        crate::providers::ProviderDispatcher::Gitea(provider) => {
+            IssueIndexScope::new("gitea", provider.repository_scope())
+                .map_err(PhasegentError::config)
+        }
         crate::providers::ProviderDispatcher::Github(provider) => {
             IssueIndexScope::new("github", provider.repository_scope())
                 .map_err(PhasegentError::config)
@@ -164,6 +168,7 @@ pub fn explicit_scope(
             let repository = crate::providers::forgejo::validate_repository(repository?).ok()?;
             IssueIndexScope::new("forgejo", &repository).ok()
         }
+        crate::providers::ProviderKind::Gitea => None,
         crate::providers::ProviderKind::Github => None,
         crate::providers::ProviderKind::Gitlab => {
             // The index key has no trusted-instance component, so GitLab never

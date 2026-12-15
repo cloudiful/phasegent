@@ -29,7 +29,9 @@ pub fn read_snapshot(source: &str, project: &str, external_id: &str) -> Option<I
     // The shared index key has no instance. GitLab identities are immutable by
     // trusted instance + project path + iid, so an instance-free row cannot be
     // attributed safely and is reported as unknown instead of reused.
-    if source.trim().eq_ignore_ascii_case("github") || source.trim().eq_ignore_ascii_case("gitlab")
+    if source.trim().eq_ignore_ascii_case("gitea")
+        || source.trim().eq_ignore_ascii_case("github")
+        || source.trim().eq_ignore_ascii_case("gitlab")
     {
         return None;
     }

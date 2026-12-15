@@ -20,6 +20,8 @@ pub(super) struct Issue {
     pub body: Option<String>,
     pub state: String,
     #[serde(default)]
+    pub url: Option<String>,
+    #[serde(default)]
     pub html_url: Option<String>,
     #[serde(default)]
     pub pull_request: Option<serde_json::Value>,
@@ -32,6 +34,8 @@ pub(super) struct Comment {
     pub id: u64,
     pub body: String,
     pub issue_url: String,
+    #[serde(default)]
+    pub pull_request_url: Option<String>,
     #[serde(default)]
     pub html_url: Option<String>,
 }

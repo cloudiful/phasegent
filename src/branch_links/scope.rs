@@ -83,6 +83,25 @@ pub(crate) fn resolve_link_scope_with_options(
                 project: config.repository().to_owned(),
             }))
         }
+        "gitea" => {
+            if project_id.is_some() || close_status_id.is_some() {
+                return Err("Gitea does not support --project-id or --close-status-id".to_owned());
+            }
+            let config =
+                crate::providers::gitea::GiteaConfig::resolve(effective, api_base, repository)
+                    .map_err(|error| {
+                        let body = error.json();
+                        let detail = body
+                            .get("message")
+                            .and_then(|value| value.as_str())
+                            .unwrap_or("Gitea project path is unresolved");
+                        format!("cannot scope branch link: {detail}")
+                    })?;
+            Ok(Some(LinkScope {
+                provider: "gitea".to_owned(),
+                project: config.repository().to_owned(),
+            }))
+        }
         "github" => {
             if project_id.is_some() || close_status_id.is_some() {
                 return Err("GitHub does not support --project-id or --close-status-id".to_owned());

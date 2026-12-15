@@ -120,6 +120,22 @@ pub(crate) fn canonical_instance(
             }
             Ok("local".to_owned())
         }
+        ProviderKind::Gitea => {
+            let endpoint = endpoint
+                .ok_or_else(|| "Gitea task identity requires an instance endpoint".to_owned())?;
+            let config =
+                crate::providers::gitea::GiteaConfig::new(endpoint, project).map_err(|error| {
+                    format!(
+                        "invalid Gitea task instance: {}",
+                        error
+                            .json()
+                            .get("message")
+                            .and_then(|value| value.as_str())
+                            .unwrap_or("invalid endpoint or project")
+                    )
+                })?;
+            Ok(config.api_base().to_owned())
+        }
         ProviderKind::Forgejo => {
             let endpoint = endpoint
                 .ok_or_else(|| "Forgejo task identity requires an instance endpoint".to_owned())?;

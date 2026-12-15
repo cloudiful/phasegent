@@ -2,6 +2,7 @@ pub mod api;
 pub mod config;
 pub mod dispatch;
 pub mod forgejo;
+pub mod gitea;
 pub mod github;
 pub mod gitlab;
 pub mod index;

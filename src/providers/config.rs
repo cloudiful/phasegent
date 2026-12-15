@@ -19,6 +19,7 @@ pub enum ProviderKind {
     /// Local provider. Recognised by the resolver, `--provider` flag
     /// parsing, and the config snapshot via `as_str`/`from_str`.
     Local,
+    Gitea,
     Forgejo,
     Github,
     Gitlab,
@@ -29,6 +30,7 @@ impl ProviderKind {
         match self {
             Self::Redmine => "redmine",
             Self::Local => "local",
+            Self::Gitea => "gitea",
             Self::Forgejo => "forgejo",
             Self::Github => "github",
             Self::Gitlab => "gitlab",
@@ -49,11 +51,12 @@ impl FromStr for ProviderKind {
         match value {
             "redmine" => Ok(Self::Redmine),
             "local" => Ok(Self::Local),
+            "gitea" => Ok(Self::Gitea),
             "forgejo" => Ok(Self::Forgejo),
             "github" => Ok(Self::Github),
             "gitlab" => Ok(Self::Gitlab),
             _ => Err(format!(
-                "invalid provider '{value}'; expected redmine, local, forgejo, gitlab, or github"
+                "invalid provider '{value}'; expected redmine, local, forgejo, gitea, gitlab, or github"
             )),
         }
     }
@@ -335,7 +338,7 @@ mod tests {
         let error = "wrong".parse::<ProviderKind>().unwrap_err();
         assert_eq!(
             error,
-            "invalid provider 'wrong'; expected redmine, local, forgejo, gitlab, or github"
+            "invalid provider 'wrong'; expected redmine, local, forgejo, gitea, gitlab, or github"
         );
     }
 }

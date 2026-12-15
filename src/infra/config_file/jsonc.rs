@@ -147,7 +147,18 @@ impl ConfigDocument {
     ) -> Result<(), String> {
         let mut model = self.model.clone();
         model.set_role_forgejo_config(role, config.clone())?;
-        let text = set_role_forgejo_text(&self.text, role, &config)?;
+        let text = set_role_v1_text(&self.text, role, "forgejo", &config)?;
+        self.replace(text, model)
+    }
+
+    pub fn set_role_gitea_config(
+        &mut self,
+        role: Role,
+        config: ForgejoRoleConfig,
+    ) -> Result<(), String> {
+        let mut model = self.model.clone();
+        let text = set_role_v1_text(&self.text, role, "gitea", &config)?;
+        model.role_config_mut(role).gitea = Some(config);
         self.replace(text, model)
     }
 
@@ -416,17 +427,18 @@ fn set_role_redmine_text(
     Ok(root.to_string())
 }
 
-fn set_role_forgejo_text(
+fn set_role_v1_text(
     text: &str,
     role: Role,
+    provider: &str,
     config: &ForgejoRoleConfig,
 ) -> Result<String, String> {
     let root = parse_root(text)?;
-    let forgejo = role_entry_object(&root, role).object_value_or_set("forgejo");
-    set_string_property(&forgejo, "apiBase", &config.api_base);
-    set_string_property(&forgejo, "repository", &config.repository);
-    set_string_property(&forgejo, "source", &config.source);
-    set_number_property(&forgejo, "updatedAt", config.updated_at);
+    let entry = role_entry_object(&root, role).object_value_or_set(provider);
+    set_string_property(&entry, "apiBase", &config.api_base);
+    set_string_property(&entry, "repository", &config.repository);
+    set_string_property(&entry, "source", &config.source);
+    set_number_property(&entry, "updatedAt", config.updated_at);
     Ok(root.to_string())
 }
 

@@ -219,6 +219,7 @@ pub(crate) fn reject_unsupported_timer(
 ) -> Result<(), PhasegentError> {
     match crate::providers::config::resolve_kind(role, provider_kind)? {
         ProviderKind::Forgejo => Err(PhasegentError::not_supported("forgejo", "time tracking")),
+        ProviderKind::Gitea => Err(PhasegentError::not_supported("gitea", "time tracking")),
         ProviderKind::Github => Err(PhasegentError::not_supported("github", "time tracking")),
         ProviderKind::Gitlab => Err(PhasegentError::not_supported("gitlab", "time tracking")),
         _ => Ok(()),

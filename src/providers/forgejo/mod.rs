@@ -13,7 +13,7 @@ use std::collections::HashSet;
 use crate::policy::Role;
 use crate::providers::api::PhasegentError;
 pub use config::ForgejoConfig;
-pub(crate) use config::validate_repository;
+pub(crate) use config::{V1Host, validate_repository};
 use http::ForgejoHttp;
 use model::Repository;
 use reqwest::Method;
@@ -49,6 +49,9 @@ impl ForgejoProvider {
     }
 
     fn with_storage(config: ForgejoConfig, role: Role) -> Result<Self, PhasegentError> {
+        if config.host != V1Host::Forgejo {
+            return Err(PhasegentError::config("provider credential scope mismatch"));
+        }
         let token = crate::infra::config_file::runtime::load_credential(role, "forgejo")
             .map_err(|_| PhasegentError::auth("could not load Forgejo role credential"))?
             .filter(|value| !value.trim().is_empty())
@@ -73,11 +76,33 @@ impl ForgejoProvider {
             || repo.full_name != self.config.repository
             || repo.name != self.config.repo()
         {
-            return Err(PhasegentError::config(
-                "Forgejo response repository does not match configured scope",
-            ));
+            return Err(PhasegentError::config(format!(
+                "{} response repository does not match configured scope",
+                self.config.host.name()
+            )));
         }
         Ok(())
+    }
+
+    fn page_metadata(
+        &self,
+        headers: &HeaderMap,
+        operation: &str,
+    ) -> Result<PageMetadata, PhasegentError> {
+        let metadata = page_metadata(headers, operation);
+        if self.config.host == V1Host::Gitea {
+            let metadata = metadata.map_err(|_| {
+                PhasegentError::pagination(operation, "invalid Gitea pagination headers")
+            })?;
+            if metadata.total.is_none() {
+                return Err(PhasegentError::pagination(
+                    operation,
+                    "missing Gitea X-Total-Count",
+                ));
+            }
+            return Ok(metadata);
+        }
+        metadata
     }
 
     fn collect<T: DeserializeOwned>(
@@ -107,7 +132,7 @@ impl ForgejoProvider {
             args.push(("limit", "100".to_owned()));
             let request = self.http.request(Method::GET, segments)?.query(&args);
             let (mut items, headers, raw) = self.http.get_page::<Vec<T>>(request, operation)?;
-            let metadata = page_metadata(&headers, operation)?;
+            let metadata = self.page_metadata(&headers, operation)?;
             let complete_comment_list = page == 1
                 && matches!(segments, ["issues", _, "comments"])
                 && metadata.total == Some(items.len() as u64)
@@ -207,7 +232,7 @@ impl ForgejoProvider {
         }
         Err(PhasegentError::pagination(
             operation,
-            "Forgejo page limit exceeded",
+            &format!("{} page limit exceeded", self.config.host.name()),
         ))
     }
 }

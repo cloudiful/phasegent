@@ -56,6 +56,9 @@ pub(crate) fn execute_version_with_caller(
             | ProviderKind::Forgejo
             | ProviderKind::Gitlab,
         ) => {}
+        Ok(ProviderKind::Gitea) => {
+            return super::provider_error(PhasegentError::not_supported("gitea", "version"));
+        }
         Ok(ProviderKind::Github) => {
             return super::provider_error(PhasegentError::not_supported("github", "version"));
         }

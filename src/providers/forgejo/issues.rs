@@ -19,24 +19,45 @@ impl ForgejoProvider {
         repo: &Repository,
         expected: Option<u64>,
     ) -> Result<IssueSummary, PhasegentError> {
+        let name = self.config.host.name();
         if issue.pull_request.is_some() {
-            return Err(PhasegentError::config(
-                "Forgejo response is a pull request, not an issue",
-            ));
+            return Err(PhasegentError::config(format!(
+                "{name} response is a pull request, not an issue",
+            )));
         }
         if issue.id == 0 || issue.number == 0 || expected.is_some_and(|n| n != issue.number) {
-            return Err(PhasegentError::config("Forgejo issue identity mismatch"));
+            return Err(PhasegentError::config(format!(
+                "{name} issue identity mismatch"
+            )));
+        }
+        if self.config.host == super::V1Host::Gitea {
+            let base = self.api_base();
+            let path = format!("{}/issues/{}", self.repository_scope(), issue.number);
+            if issue.repository.is_none()
+                || issue
+                    .url
+                    .as_deref()
+                    .is_some_and(|url| url != format!("{base}/api/v1/repos/{path}"))
+                || issue
+                    .html_url
+                    .as_deref()
+                    .is_some_and(|url| url != format!("{base}/{path}"))
+            {
+                return Err(PhasegentError::config("Gitea issue scope mismatch"));
+            }
         }
         if let Some(associated) = &issue.repository {
             self.validate_repository(associated)?;
             if associated.id != repo.id {
-                return Err(PhasegentError::config(
-                    "Forgejo issue repository identity mismatch",
-                ));
+                return Err(PhasegentError::config(format!(
+                    "{name} issue repository identity mismatch",
+                )));
             }
         }
         if !matches!(issue.state.as_str(), "open" | "closed") {
-            return Err(PhasegentError::config("invalid Forgejo issue state"));
+            return Err(PhasegentError::config(format!(
+                "invalid {name} issue state"
+            )));
         }
         Ok(IssueSummary {
             id: issue.id,
@@ -77,7 +98,11 @@ impl ForgejoProvider {
             ("state", options.state.clone()),
         ];
         if let Some(value) = options.effective_query() {
-            query.push(("q", value.to_owned()));
+            let query_text = match self.config.host {
+                super::V1Host::Gitea => options.query.as_deref().unwrap_or(value),
+                super::V1Host::Forgejo => value,
+            };
+            query.push(("q", query_text.to_owned()));
         }
         let invalid = |message| PhasegentError::pagination("issue search", message);
         let end = options
@@ -88,6 +113,7 @@ impl ForgejoProvider {
         query.push(("limit", options.limit.to_string()));
         let mut items = Vec::new();
         let mut seen = std::collections::HashSet::new();
+        let mut numbers = std::collections::HashSet::new();
         let mut total_count = None;
         let mut width = options.limit;
         let mut start = 0usize;
@@ -102,7 +128,7 @@ impl ForgejoProvider {
                 .query(&query)
                 .query(&[("page", page)]);
             let (rows, headers, _) = self.http.get_page::<Vec<Issue>>(request, "issue search")?;
-            let metadata = super::page_metadata(&headers, "issue search")?;
+            let metadata = self.page_metadata(&headers, "issue search")?;
             if let Some(total) = metadata.total {
                 let total = usize::try_from(total).map_err(|_| invalid("total overflow"))?;
                 if total_count.replace(total).is_some_and(|old| old != total) {
@@ -134,7 +160,15 @@ impl ForgejoProvider {
             }
             for (index, issue) in rows.into_iter().enumerate() {
                 let item = self.summary(issue, &repo, None)?;
-                if !seen.insert(item.id) {
+                if self.config.host == super::V1Host::Gitea
+                    && options.state != "all"
+                    && item.state != options.state
+                {
+                    return Err(invalid("Gitea issue does not match the requested state"));
+                }
+                if !seen.insert(item.id)
+                    || (self.config.host == super::V1Host::Gitea && !numbers.insert(item.number))
+                {
                     return Err(invalid("duplicate issue across pages"));
                 }
                 if (offset..end).contains(&(start + index)) {
@@ -220,18 +254,36 @@ impl IssueProvider for ForgejoProvider {
             .request(Method::POST, &["issues"])?
             .json(&json!({"title": title, "body": body}));
         let issue = self.http.write(request, "issue create")?;
-        self.summary(issue, &repo, None)
+        let created = self.summary(issue, &repo, None)?;
+        if self.config.host == super::V1Host::Gitea
+            && (created.state != "open" || created.title != title || created.body != body)
+        {
+            return Err(PhasegentError::request(
+                "issue create",
+                "Gitea creation unconfirmed; inspect repository before retrying".to_owned(),
+            ));
+        }
+        Ok(created)
     }
     fn update_body(&self, number: u64, body: &str) -> Result<IssueSummary, Self::Error> {
         let repo = self.repository()?;
-        self.load_issue(number, &repo)?;
+        let before = self.load_issue(number, &repo)?;
         let index = number.to_string();
         let request = self
             .http
             .request(Method::PATCH, &["issues", &index])?
             .json(&json!({"body": body}));
         let issue = self.http.write(request, "issue update")?;
-        self.summary(issue, &repo, Some(number))
+        let updated = self.summary(issue, &repo, Some(number))?;
+        if self.config.host == super::V1Host::Gitea
+            && (updated.id != before.id || updated.body != body || updated.state != before.state)
+        {
+            return Err(PhasegentError::request(
+                "issue update",
+                "Gitea update unconfirmed; inspect issue before retrying".to_owned(),
+            ));
+        }
+        Ok(updated)
     }
     fn close_issue(&self, number: u64) -> Result<IssueSummary, Self::Error> {
         self.transition_status(number, "Closed")

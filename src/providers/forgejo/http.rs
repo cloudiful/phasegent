@@ -8,6 +8,7 @@ use url::Url;
 use super::config::ForgejoConfig;
 
 pub struct ForgejoHttp {
+    name: &'static str,
     client: Client,
     base: Url,
     authorization: HeaderValue,
@@ -15,11 +16,14 @@ pub struct ForgejoHttp {
 
 impl ForgejoHttp {
     pub fn new(config: &ForgejoConfig, token: &str) -> Result<Self, PhasegentError> {
+        let name = config.host.name();
         if token.trim().is_empty() {
-            return Err(PhasegentError::auth("Forgejo credential is missing"));
+            return Err(PhasegentError::auth(format!(
+                "{name} credential is missing"
+            )));
         }
         let mut authorization = HeaderValue::from_str(&format!("token {token}"))
-            .map_err(|_| PhasegentError::auth("invalid Forgejo credential"))?;
+            .map_err(|_| PhasegentError::auth(format!("invalid {name} credential")))?;
         authorization.set_sensitive(true);
         let client = Client::builder()
             .user_agent(format!("phasegent/{}", env!("CARGO_PKG_VERSION")))
@@ -27,14 +31,17 @@ impl ForgejoHttp {
             .timeout(REQUEST_TIMEOUT)
             .redirect(reqwest::redirect::Policy::none())
             .build()
-            .map_err(|_| PhasegentError::config("could not construct Forgejo HTTP client"))?;
-        let mut base = Url::parse(&config.api_base)
-            .map_err(|_| PhasegentError::config("invalid Forgejo API base"))?;
+            .map_err(|_| {
+                PhasegentError::config(format!("could not construct {name} HTTP client"))
+            })?;
+        let invalid = || PhasegentError::config(format!("invalid {name} API base"));
+        let mut base = Url::parse(&config.api_base).map_err(|_| invalid())?;
         base.path_segments_mut()
-            .map_err(|_| PhasegentError::config("invalid Forgejo API base"))?
+            .map_err(|_| invalid())?
             .pop_if_empty()
             .extend(["api", "v1", "repos", config.owner(), config.repo()]);
         Ok(Self {
+            name,
             client,
             base,
             authorization,
@@ -48,7 +55,7 @@ impl ForgejoHttp {
     ) -> Result<RequestBuilder, PhasegentError> {
         let mut url = self.base.clone();
         url.path_segments_mut()
-            .map_err(|_| PhasegentError::config("invalid Forgejo API base"))?
+            .map_err(|_| PhasegentError::config(format!("invalid {} API base", self.name)))?
             .extend(segments.iter().copied());
         Ok(self
             .client
@@ -69,12 +76,13 @@ impl ForgejoHttp {
         request: RequestBuilder,
         operation: &str,
     ) -> Result<Option<T>, PhasegentError> {
-        let (status, _, text) =
-            fetch_with_retry(request, operation, |_| "Forgejo request failed".to_owned())?;
+        let (status, _, text) = fetch_with_retry(request, operation, |_| {
+            format!("{} request failed", self.name)
+        })?;
         if status == reqwest::StatusCode::NO_CONTENT {
             return Ok(None);
         }
-        Self::decode(status, &text, operation).map(Some)
+        self.decode(status, &text, operation).map(Some)
     }
 
     /// Read one GET response together with its headers and raw body, reusing
@@ -85,9 +93,10 @@ impl ForgejoHttp {
         request: RequestBuilder,
         operation: &str,
     ) -> Result<(T, HeaderMap, String), PhasegentError> {
-        let (status, headers, text) =
-            fetch_with_retry(request, operation, |_| "Forgejo request failed".to_owned())?;
-        Ok((Self::decode(status, &text, operation)?, headers, text))
+        let (status, headers, text) = fetch_with_retry(request, operation, |_| {
+            format!("{} request failed", self.name)
+        })?;
+        Ok((self.decode(status, &text, operation)?, headers, text))
     }
 
     pub fn write<T: DeserializeOwned>(
@@ -95,17 +104,18 @@ impl ForgejoHttp {
         request: RequestBuilder,
         operation: &str,
     ) -> Result<T, PhasegentError> {
-        let response = request
-            .send()
-            .map_err(|_| PhasegentError::request(operation, "Forgejo request failed".to_owned()))?;
+        let response = request.send().map_err(|_| {
+            PhasegentError::request(operation, format!("{} request failed", self.name))
+        })?;
         let status = response.status();
         let text = response.text().map_err(|_| {
-            PhasegentError::request(operation, "Forgejo response read failed".to_owned())
+            PhasegentError::request(operation, format!("{} response read failed", self.name))
         })?;
-        Self::decode(status, &text, operation)
+        self.decode(status, &text, operation)
     }
 
     fn decode<T: DeserializeOwned>(
+        &self,
         status: reqwest::StatusCode,
         text: &str,
         operation: &str,
@@ -114,12 +124,12 @@ impl ForgejoHttp {
             return Err(PhasegentError::Http {
                 operation: operation.to_owned(),
                 status: status.as_u16(),
-                message: "Forgejo request returned an error".to_owned(),
+                message: format!("{} request returned an error", self.name),
             });
         }
         serde_json::from_str(text).map_err(|_| PhasegentError::Decode {
             operation: operation.to_owned(),
-            message: "invalid Forgejo response".to_owned(),
+            message: format!("invalid {} response", self.name),
         })
     }
 }

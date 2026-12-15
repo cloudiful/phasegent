@@ -11,6 +11,43 @@ impl ForgejoProvider {
         marker: Option<&str>,
         include_body: bool,
     ) -> Result<CommentOutput, PhasegentError> {
+        if self.config.host == super::V1Host::Gitea {
+            let parent = format!(
+                "{}/{}/issues/{issue}",
+                self.api_base(),
+                self.repository_scope()
+            );
+            if comment.id == 0
+                || comment.issue_url != parent
+                || comment
+                    .pull_request_url
+                    .as_deref()
+                    .is_some_and(|url| !url.is_empty())
+                || comment
+                    .html_url
+                    .as_deref()
+                    .is_some_and(|url| url != format!("{parent}#issuecomment-{}", comment.id))
+            {
+                return Err(PhasegentError::config(
+                    "Gitea comment issue association mismatch",
+                ));
+            }
+        } else {
+            self.validate_forgejo_comment(issue, &comment)?;
+        }
+        Ok(CommentOutput {
+            id: comment.id.into(),
+            html_url: comment.html_url,
+            marker: marker.map(str::to_owned),
+            body: include_body.then_some(comment.body),
+        })
+    }
+
+    fn validate_forgejo_comment(
+        &self,
+        issue: u64,
+        comment: &Comment,
+    ) -> Result<(), PhasegentError> {
         let index = issue.to_string();
         let expected = self
             .http
@@ -36,12 +73,7 @@ impl ForgejoProvider {
                 "Forgejo comment issue association mismatch",
             ));
         }
-        Ok(CommentOutput {
-            id: comment.id.into(),
-            html_url: comment.html_url,
-            marker: marker.map(str::to_owned),
-            body: include_body.then_some(comment.body),
-        })
+        Ok(())
     }
 
     pub(super) fn create_issue_comment(
@@ -73,8 +105,23 @@ impl ForgejoProvider {
     pub(super) fn issue_comments(&self, issue: u64) -> Result<Vec<CommentOutput>, PhasegentError> {
         self.load_issue(issue, &self.repository()?)?;
         let index = issue.to_string();
-        let comments =
-            self.collect::<Comment>(&["issues", &index, "comments"], &[], "comment list")?;
+        let path = ["issues", &index, "comments"];
+        let comments = if self.config.host == super::V1Host::Gitea {
+            let request = self.http.request(Method::GET, &path)?;
+            let (rows, headers, _) = self
+                .http
+                .get_page::<Vec<Comment>>(request, "comment list")?;
+            let metadata = self.page_metadata(&headers, "comment list")?;
+            if metadata.total != Some(rows.len() as u64) || metadata.linked_next == Some(true) {
+                return Err(PhasegentError::pagination(
+                    "comment list",
+                    "Gitea comment list requires an exact total and no next page",
+                ));
+            }
+            rows
+        } else {
+            self.collect::<Comment>(&path, &[], "comment list")?
+        };
         let mut ids = std::collections::HashSet::new();
         comments
             .into_iter()

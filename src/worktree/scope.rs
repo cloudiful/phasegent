@@ -48,6 +48,15 @@ impl WorktreeScope {
                 "worktree scope task instance must be a non-empty endpoint",
             ));
         }
+        if provider == "gitea"
+            && !crate::providers::gitea::GiteaConfig::new(instance, project)
+                .is_ok_and(|config| config.api_base() == instance)
+        {
+            return Err(WorktreeError::new(
+                "argument",
+                "invalid Gitea task instance",
+            ));
+        }
         if provider == "github" && instance != crate::providers::github::API {
             return Err(WorktreeError::new(
                 "argument",
@@ -81,6 +90,14 @@ impl WorktreeScope {
             return Err(WorktreeError::new(
                 "argument",
                 "worktree scope provider must be canonical",
+            ));
+        }
+        if provider == "gitea"
+            && crate::providers::gitea::GiteaConfig::new("http://localhost", project).is_err()
+        {
+            return Err(WorktreeError::new(
+                "argument",
+                "Gitea worktree project must be canonical owner/repo",
             ));
         }
         if provider == "forgejo"

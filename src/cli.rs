@@ -505,6 +505,15 @@ pub(crate) fn provider_for(
                 crate::providers::forgejo::ForgejoConfig::resolve(role, api_base, repository)?;
             ProviderDispatcher::forgejo(role, config)
         }
+        ProviderKind::Gitea => {
+            if project_id.is_some() || close_status_id.is_some() {
+                return Err(PhasegentError::config(
+                    "Gitea does not support --project-id or --close-status-id",
+                ));
+            }
+            let config = crate::providers::gitea::GiteaConfig::resolve(role, api_base, repository)?;
+            ProviderDispatcher::gitea(role, config)
+        }
         ProviderKind::Github => {
             if project_id.is_some() || close_status_id.is_some() {
                 return Err(PhasegentError::config(
