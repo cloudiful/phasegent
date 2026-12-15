@@ -75,26 +75,103 @@ impl GitlabProvider {
         if let Some(value) = options.effective_query() {
             query.push(("search", value.to_owned()));
         }
-        let issues: Vec<Issue> = self.collect(
-            &["projects", self.config.repository(), "issues"],
-            &query,
-            "issue search",
-        )?;
+        let invalid = |message| PhasegentError::pagination("issue search", message);
+        query.push(("per_page", options.limit.to_string()));
+        let fetch = |page: usize| {
+            let end = page
+                .checked_mul(options.limit)
+                .ok_or_else(|| invalid("offset overflow"))?;
+            let request = self
+                .http
+                .request(
+                    Method::GET,
+                    &["projects", self.config.repository(), "issues"],
+                )?
+                .query(&query)
+                .query(&[("page", page)]);
+            let (rows, headers, _) = self.http.get_page::<Vec<Issue>>(request, "issue search")?;
+            let number = |name: &str| {
+                let mut result = None;
+                for value in headers.get_all(name) {
+                    let parsed = value
+                        .to_str()
+                        .ok()
+                        .and_then(|v| v.trim().parse::<usize>().ok())
+                        .ok_or_else(|| invalid("invalid numeric pagination header"))?;
+                    if result.replace(parsed).is_some_and(|old| old != parsed) {
+                        return Err(invalid("conflicting pagination headers"));
+                    }
+                }
+                Ok(result)
+            };
+            if number("x-page")?.is_some_and(|n| n != page)
+                || number("x-per-page")?.is_some_and(|n| n != options.limit)
+                || rows.len() > options.limit
+            {
+                return Err(invalid("unexpected GitLab page or page size"));
+            }
+            let total = number("x-total")?;
+            if total.is_some_and(|n| {
+                n.saturating_sub(end - options.limit).min(options.limit) != rows.len()
+            }) {
+                return Err(invalid("page disagrees with reported total"));
+            }
+            let mut more = total.map(|n| end < n);
+            if let Some(pages) = number("x-total-pages")? {
+                if total.is_some_and(|n| n.div_ceil(options.limit) != pages)
+                    || (pages >= page && rows.is_empty())
+                    || (pages < page && !rows.is_empty())
+                {
+                    return Err(invalid("inconsistent page count"));
+                }
+                more = Some(page < pages);
+            }
+            let next = super::parse_next_page(&headers, page as u64, u64::MAX, "issue search")?
+                .map(|n| n.is_some());
+            let linked = crate::providers::forgejo::parse_link_next(&headers, "issue search")
+                .map_err(|_| invalid("invalid Link header"))?;
+            for hint in [next, linked].into_iter().flatten() {
+                if more.replace(hint).is_some_and(|expected| expected != hint) {
+                    return Err(invalid("conflicting pagination metadata"));
+                }
+            }
+            if rows.len() < options.limit {
+                if more == Some(true) {
+                    return Err(invalid("short page advertises more results"));
+                }
+                more = Some(false);
+            }
+            Ok((rows, total, more))
+        };
+        let (issues, total_count, more) = fetch(options.page)?;
+        let has_more = match more {
+            Some(more) => more,
+            None => {
+                let (probe, _, _) = fetch(
+                    options
+                        .page
+                        .checked_add(1)
+                        .ok_or_else(|| invalid("page overflow"))?,
+                )?;
+                if probe
+                    .iter()
+                    .any(|row| issues.iter().any(|issue| issue.id == row.id))
+                {
+                    return Err(invalid("duplicate issue across pages"));
+                }
+                !probe.is_empty()
+            }
+        };
         let items = issues
             .into_iter()
             .map(|issue| self.summary(issue, &project, None))
             .collect::<Result<Vec<_>, _>>()?;
-        let total = items.len();
-        let offset = (options.page - 1)
-            .checked_mul(options.limit)
-            .ok_or_else(|| PhasegentError::config("issue search offset is too large"))?;
-        let items: Vec<_> = items.into_iter().skip(offset).take(options.limit).collect();
         Ok(IssueSummaryPage {
-            has_more: offset.saturating_add(items.len()) < total,
+            has_more,
             items,
             page: options.page,
             limit: options.limit,
-            total_count: Some(total),
+            total_count,
         })
     }
 }

@@ -72,13 +72,24 @@ impl RedmineProvider {
             return Err(PhasegentError::config("marker cannot be empty"));
         }
         let issue_data = self.issue_with_journals(issue, "comment find-marker")?;
-        let journal = issue_data
-            .journals
-            .iter()
-            .find(|journal| journal.notes.contains(marker))
-            .ok_or_else(|| {
-                PhasegentError::not_found("comment find-marker", "marker was not found")
-            })?;
+        let audit = marker.ends_with("-->")
+            && !marker.contains('\n')
+            && matches!(crate::record::decode_stored_body(marker), Ok(Some(_)));
+        let mut matches = issue_data.journals.iter().filter(|journal| {
+            if audit {
+                journal.notes.lines().next() == Some(marker)
+            } else {
+                journal.notes.contains(marker)
+            }
+        });
+        let journal = matches.next().ok_or_else(|| {
+            PhasegentError::not_found("comment find-marker", "marker was not found")
+        })?;
+        if audit && matches.next().is_some() {
+            return Err(PhasegentError::config(
+                "multiple Redmine journals match the audit marker",
+            ));
+        }
         Ok(journal.to_comment(&self.http.issue_url(issue_data.id), Some(marker), false))
     }
 }

@@ -79,22 +79,89 @@ impl ForgejoProvider {
         if let Some(value) = options.effective_query() {
             query.push(("q", value.to_owned()));
         }
-        let issues: Vec<Issue> = self.collect(&["issues"], &query, "issue search")?;
-        let items = issues
-            .into_iter()
-            .map(|issue| self.summary(issue, &repo, None))
-            .collect::<Result<Vec<_>, _>>()?;
-        let total = items.len();
-        let offset = (options.page - 1)
+        let invalid = |message| PhasegentError::pagination("issue search", message);
+        let end = options
+            .page
             .checked_mul(options.limit)
-            .ok_or_else(|| PhasegentError::config("issue search offset is too large"))?;
-        let items: Vec<_> = items.into_iter().skip(offset).take(options.limit).collect();
+            .ok_or_else(|| invalid("offset overflow"))?;
+        let offset = end - options.limit;
+        query.push(("limit", options.limit.to_string()));
+        let mut items = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        let mut total_count = None;
+        let mut width = options.limit;
+        let mut start = 0usize;
+        let mut promised = false;
+        let has_more = loop {
+            let page = (start / width)
+                .checked_add(1)
+                .ok_or_else(|| invalid("page overflow"))?;
+            let request = self
+                .http
+                .request(Method::GET, &["issues"])?
+                .query(&query)
+                .query(&[("page", page)]);
+            let (rows, headers, _) = self.http.get_page::<Vec<Issue>>(request, "issue search")?;
+            let metadata = super::page_metadata(&headers, "issue search")?;
+            if let Some(total) = metadata.total {
+                let total = usize::try_from(total).map_err(|_| invalid("total overflow"))?;
+                if total_count.replace(total).is_some_and(|old| old != total) {
+                    return Err(invalid("reported total changed"));
+                }
+            }
+            if rows.len() > width || (promised && rows.is_empty()) {
+                return Err(invalid("unexpected page size"));
+            }
+            if start == 0 && !rows.is_empty() {
+                width = rows.len();
+            }
+            let next = start
+                .checked_add(rows.len())
+                .ok_or_else(|| invalid("offset overflow"))?;
+            if total_count.is_some_and(|total| {
+                total.saturating_sub(start).min(width) != rows.len()
+                    || metadata
+                        .linked_next
+                        .is_some_and(|linked| linked != (next < total))
+            }) {
+                return Err(invalid("page disagrees with reported total"));
+            }
+            let more = total_count
+                .map(|total| next < total)
+                .or(metadata.linked_next);
+            if rows.len() < width && more == Some(true) {
+                return Err(invalid("short page advertises more results"));
+            }
+            for (index, issue) in rows.into_iter().enumerate() {
+                let item = self.summary(issue, &repo, None)?;
+                if !seen.insert(item.id) {
+                    return Err(invalid("duplicate issue across pages"));
+                }
+                if (offset..end).contains(&(start + index)) {
+                    items.push(item);
+                }
+            }
+            if next > end {
+                break true;
+            }
+            if more == Some(false) || next - start < width {
+                break false;
+            }
+            if next == end && more == Some(true) {
+                break true;
+            }
+            if total_count.is_some_and(|total| offset >= total) {
+                break false;
+            }
+            start = next.max(offset / width * width);
+            promised = more == Some(true) && start == next;
+        };
         Ok(IssueSummaryPage {
-            has_more: offset.saturating_add(items.len()) < total,
+            has_more,
             items,
             page: options.page,
             limit: options.limit,
-            total_count: Some(total),
+            total_count,
         })
     }
 }

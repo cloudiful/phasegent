@@ -107,7 +107,12 @@ impl ForgejoProvider {
             args.push(("limit", "100".to_owned()));
             let request = self.http.request(Method::GET, segments)?.query(&args);
             let (mut items, headers, raw) = self.http.get_page::<Vec<T>>(request, operation)?;
-            if items.len() > 100 {
+            let metadata = page_metadata(&headers, operation)?;
+            let complete_comment_list = page == 1
+                && matches!(segments, ["issues", _, "comments"])
+                && metadata.total == Some(items.len() as u64)
+                && metadata.linked_next != Some(true);
+            if items.len() > 100 && !complete_comment_list {
                 return Err(PhasegentError::pagination(
                     operation,
                     "server exceeded page limit",
@@ -119,7 +124,6 @@ impl ForgejoProvider {
                     &format!("page {page} is empty after an earlier page reported more"),
                 ));
             }
-            let metadata = page_metadata(&headers, operation)?;
             if let Some(total) = metadata.total {
                 if expected_total.is_some_and(|expected| expected != total) {
                     return Err(PhasegentError::pagination(
@@ -242,7 +246,10 @@ fn page_metadata(headers: &HeaderMap, operation: &str) -> Result<PageMetadata, P
     Ok(PageMetadata { total, linked_next })
 }
 
-fn parse_link_next(headers: &HeaderMap, operation: &str) -> Result<Option<bool>, PhasegentError> {
+pub(super) fn parse_link_next(
+    headers: &HeaderMap,
+    operation: &str,
+) -> Result<Option<bool>, PhasegentError> {
     let values: Vec<_> = headers.get_all(LINK).iter().collect();
     if values.is_empty() {
         return Ok(None);
