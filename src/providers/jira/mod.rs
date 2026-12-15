@@ -6,7 +6,7 @@ mod search;
 
 use crate::infra::{
     config_file::{RoleConfig, runtime},
-    http_client::{CONNECT_TIMEOUT, REQUEST_TIMEOUT},
+    http_client::{CONNECT_TIMEOUT, REQUEST_TIMEOUT, ScanBudget},
 };
 use crate::policy::Role;
 use crate::providers::{
@@ -134,6 +134,13 @@ pub struct JiraProvider {
     config: JiraConfig,
     client: Client,
     token: String,
+    attested: std::cell::Cell<Option<AttestedIssue>>,
+}
+#[derive(Clone, Copy)]
+struct AttestedIssue {
+    number: u64,
+    project: u64,
+    id: u64,
 }
 impl JiraProvider {
     pub const CAPABILITIES: ProviderCapabilities = ProviderCapabilities {
@@ -171,6 +178,7 @@ impl JiraProvider {
             config,
             client,
             token,
+            attested: Default::default(),
         })
     }
     fn get(&self, path: &str) -> Result<Value, PhasegentError> {
@@ -183,6 +191,19 @@ impl JiraProvider {
         body: Option<Value>,
         expected: u16,
     ) -> Result<Value, PhasegentError> {
+        self.request_with_budget(method, path, body, expected, ScanBudget::default())
+    }
+    fn get_with_budget(&self, path: &str, budget: ScanBudget) -> Result<Value, PhasegentError> {
+        self.request_with_budget(Method::GET, path, None, 200, budget)
+    }
+    fn request_with_budget(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<Value>,
+        expected: u16,
+        budget: ScanBudget,
+    ) -> Result<Value, PhasegentError> {
         let operation = format!("Jira {method}");
         let mut request = self
             .client
@@ -191,7 +212,9 @@ impl JiraProvider {
         if let Some(data) = body {
             request = request.json(&data);
         }
-        let response = request.send().map_err(|_| PhasegentError::Request {
+        let response = request.timeout(budget.remaining(&operation)?).send();
+        budget.remaining(&operation)?;
+        let response = response.map_err(|_| PhasegentError::Request {
             operation: operation.clone(),
             message: "Jira request failed".into(),
         })?;
@@ -211,15 +234,17 @@ impl JiraProvider {
         if status == 204 {
             return Ok(Value::Null);
         }
-        response.json().map_err(|_| invalid())
+        let data = response.json();
+        budget.remaining(&operation)?;
+        data.map_err(|_| invalid())
     }
-    fn project_id(&self) -> Result<u64, PhasegentError> {
+    fn project_id(&self, budget: ScanBudget) -> Result<u64, PhasegentError> {
         if self.config.root != self.config.site
-            && self.get("serverInfo")?["baseUrl"] != self.config.site
+            && self.get_with_budget("serverInfo", budget)?["baseUrl"] != self.config.site
         {
             return Err(invalid());
         }
-        let project = self.get(&format!("project/{}", self.config.key))?;
+        let project = self.get_with_budget(&format!("project/{}", self.config.key), budget)?;
         if project["key"] != self.config.key {
             return Err(invalid());
         }
@@ -229,23 +254,51 @@ impl JiraProvider {
         Ok(self.current(number)?.summary)
     }
     fn current(&self, number: u64) -> Result<issues::Current, PhasegentError> {
+        self.current_with_budget(number, ScanBudget::default())
+    }
+    fn current_with_budget(
+        &self,
+        number: u64,
+        budget: ScanBudget,
+    ) -> Result<issues::Current, PhasegentError> {
         if number == 0 {
             return Err(PhasegentError::config(
                 "positive Jira issue number required",
             ));
         }
-        let project = self.project_id()?;
-        self.read_issue(&format!("{}-{number}", self.config.key), number, project)
+        let attested = self.attested.get().filter(|a| a.number == number);
+        let project = match attested {
+            Some(a) => a.project,
+            None => self.project_id(budget)?,
+        };
+        let current = self.read_issue(
+            &format!("{}-{number}", self.config.key),
+            number,
+            project,
+            budget,
+        )?;
+        let id = current.summary.id;
+        if attested.is_some_and(|a| a.id != id) {
+            return Err(invalid());
+        }
+        self.attested.set(Some(AttestedIssue {
+            number,
+            project,
+            id,
+        }));
+        Ok(current)
     }
     fn read_issue(
         &self,
         selector: &str,
         number: u64,
         project: u64,
+        budget: ScanBudget,
     ) -> Result<issues::Current, PhasegentError> {
-        let mut issue = self.get(&format!(
-            "issue/{selector}?fields=project,summary,description,status,issuetype"
-        ))?;
+        let mut issue = self.get_with_budget(
+            &format!("issue/{selector}?fields=project,summary,description,status,issuetype"),
+            budget,
+        )?;
         let summary = self.summary(&issue, number, project)?;
         Ok(issues::Current {
             summary,

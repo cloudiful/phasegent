@@ -1,4 +1,6 @@
-use crate::infra::http_client::{CONNECT_TIMEOUT, REQUEST_TIMEOUT, fetch_with_retry};
+use crate::infra::http_client::{
+    CONNECT_TIMEOUT, REQUEST_TIMEOUT, ScanBudget, fetch_with_budget, fetch_with_retry,
+};
 use crate::providers::api::PhasegentError;
 use reqwest::blocking::{Client, RequestBuilder};
 use reqwest::header::{AUTHORIZATION, HeaderMap, HeaderValue};
@@ -68,7 +70,8 @@ impl ForgejoHttp {
         request: RequestBuilder,
         operation: &str,
     ) -> Result<T, PhasegentError> {
-        self.get_page(request, operation).map(|(value, _, _)| value)
+        self.get_page(request, operation, ScanBudget::default())
+            .map(|(value, _, _)| value)
     }
 
     pub fn get_optional<T: DeserializeOwned>(
@@ -92,10 +95,14 @@ impl ForgejoHttp {
         &self,
         request: RequestBuilder,
         operation: &str,
+        budget: ScanBudget,
     ) -> Result<(T, HeaderMap, String), PhasegentError> {
-        let (status, headers, text) = fetch_with_retry(request, operation, |_| {
-            format!("{} request failed", self.name)
-        })?;
+        let (status, headers, text) = fetch_with_budget(
+            request,
+            operation,
+            |_| format!("{} request failed", self.name),
+            budget,
+        )?;
         Ok((self.decode(status, &text, operation)?, headers, text))
     }
 

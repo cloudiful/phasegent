@@ -6,14 +6,14 @@ use crate::providers::api::{
 use serde_json::json;
 use std::collections::HashSet;
 
-const LIST: &str = r#"query PhasegentList($after:String,$filter:IssueFilter!) {
- issues(first:50, after:$after, filter:$filter) {
+const LIST: &str = r#"query PhasegentList($after:String,$first:Int!,$filter:IssueFilter!) {
+ issues(first:$first, after:$after, filter:$filter) {
   nodes { id number title description url team { id } state { type } }
   pageInfo { hasNextPage endCursor }
  }
 }"#;
-const SEARCH: &str = r#"query PhasegentSearch($after:String,$filter:IssueFilter!,$team:String!,$term:String!) {
- searchIssues(first:50, after:$after, filter:$filter, teamId:$team, term:$term) {
+const SEARCH: &str = r#"query PhasegentSearch($after:String,$first:Int!,$filter:IssueFilter!,$team:String!,$term:String!) {
+ searchIssues(first:$first, after:$after, filter:$filter, teamId:$team, term:$term) {
   nodes { id number title description url team { id } state { type } }
   pageInfo { hasNextPage endCursor }
  }
@@ -69,10 +69,13 @@ impl LinearProvider {
         let mut numbers = HashSet::new();
         let mut pages = Pages::default();
         let end = request.offset().saturating_add(request.limit());
+        let budget = super::ScanBudget::start();
         loop {
+            let first = (end - numbers.len()).min(50);
+            variables["first"] = json!(first);
             variables["after"] = json!(pages.after);
-            let data = self.query(query, variables.clone())?;
-            for node in pages.nodes(&data[field])? {
+            let data = self.query_with_budget(query, variables.clone(), budget)?;
+            for node in pages.nodes(&data[field], first)? {
                 let item = self.decode_issue(node)?.summary;
                 if !numbers.insert(item.number)
                     || (options.state != "all" && item.state != options.state)
@@ -83,6 +86,7 @@ impl LinearProvider {
                     items.push(item);
                 }
             }
+            budget.remaining("Linear search")?;
             if numbers.len() >= end || !pages.advance()? {
                 break;
             }

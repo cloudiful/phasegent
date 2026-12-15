@@ -1,3 +1,4 @@
+use crate::infra::http_client::ScanBudget;
 use crate::providers::api::PhasegentError;
 use crate::providers::config::RedmineProvider;
 use crate::providers::redmine::model::RedmineNewProject;
@@ -101,13 +102,16 @@ impl RedmineProvider {
         let mut projects = Vec::new();
         let mut offset: usize = 0;
         let mut previous_signature = None;
+        let budget = ScanBudget::start();
         for _ in 0..super::MAX_PAGES {
             let params = [
                 ("limit", super::PAGE_SIZE.to_string()),
                 ("offset", offset.to_string()),
             ];
             let page: RedmineProjectCollection =
-                self.http.get("projects.json", &params, "project list")?;
+                self.http
+                    .get_with_budget("projects.json", &params, "project list", budget)?;
+            budget.remaining("project list")?;
             let signature = page
                 .projects
                 .iter()
@@ -186,12 +190,16 @@ impl RedmineProvider {
         let mut versions = Vec::new();
         let mut offset: usize = 0;
         let mut previous_signature = None;
+        let budget = ScanBudget::start();
         for _ in 0..super::MAX_PAGES {
             let params = [
                 ("limit", super::PAGE_SIZE.to_string()),
                 ("offset", offset.to_string()),
             ];
-            let page: RedmineVersionCollection = self.http.get(&path, &params, "version list")?;
+            let page: RedmineVersionCollection =
+                self.http
+                    .get_with_budget(&path, &params, "version list", budget)?;
+            budget.remaining("version list")?;
             let signature = page
                 .versions
                 .iter()

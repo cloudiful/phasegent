@@ -4,6 +4,7 @@ use super::{
     pages::Pages,
     uuid,
 };
+use crate::pagination::{PageRequest, Paged};
 use crate::providers::api::{CommentId, CommentOutput};
 use serde_json::{Value, json};
 
@@ -13,9 +14,9 @@ const GET: &str = r#"query PhasegentComment($id:String!) {
 const CREATE: &str = r#"mutation PhasegentAddComment($input:CommentCreateInput!) {
  commentCreate(input:$input) { success comment { id url body issue { id number team { id } } } }
 }"#;
-const LIST: &str = r#"query PhasegentComments($id:String!,$after:String) {
+const LIST: &str = r#"query PhasegentComments($id:String!,$after:String,$first:Int!) {
  issue(id:$id) { id number team { id }
-  comments(first:50, after:$after) {
+  comments(first:$first, after:$after) {
    nodes { id url body issue { id number team { id } } }
    pageInfo { hasNextPage endCursor }
   }
@@ -92,18 +93,61 @@ impl LinearProvider {
         Ok(stored)
     }
     pub fn list_comments(&self, issue: u64) -> Result<Vec<CommentOutput>, PhasegentError> {
-        let parent = self.native_issue(issue)?;
+        Ok(self.scan_comments(issue, None, None)?.items)
+    }
+    pub fn list_comments_page(
+        &self,
+        issue: u64,
+        page: PageRequest,
+    ) -> Result<Paged<CommentOutput>, PhasegentError> {
+        self.scan_comments(issue, Some(page), None)
+    }
+    fn scan_comments(
+        &self,
+        issue: u64,
+        requested: Option<PageRequest>,
+        marker: Option<&str>,
+    ) -> Result<Paged<CommentOutput>, PhasegentError> {
+        const SIZE: usize = 100;
+        let offset = requested.map_or(0, PageRequest::offset);
+        let end = requested.map_or(usize::MAX, |page| offset.saturating_add(page.limit()));
+        let budget = super::ScanBudget::start();
+        let parent = self.native_with_budget(issue, budget)?;
         let mut pages = Pages::default();
-        let mut comments = Vec::new();
+        let mut items = Vec::new();
+        let mut seen = 0;
         loop {
-            let data = self.query(LIST, json!({"id":parent.id,"after":pages.after}))?;
+            let first = if marker.is_some() && seen == 0 {
+                50
+            } else {
+                (end - seen).min(SIZE)
+            };
+            let data = self.query_with_budget(
+                LIST,
+                json!({"id":parent.id,"after":pages.after,"first":first}),
+                budget,
+            )?;
             let node = &data["issue"];
             self.verify_parent(&parent, node)?;
-            for row in pages.nodes(&node["comments"])? {
-                comments.push(self.comment(&parent, row)?);
+            for row in pages.nodes(&node["comments"], first)? {
+                let item = self.comment(&parent, row)?;
+                if seen >= offset
+                    && marker
+                        .is_none_or(|m| item.body.as_deref().is_some_and(|body| body.contains(m)))
+                {
+                    items.push(item);
+                }
+                seen += 1;
             }
-            if !pages.advance()? {
-                return Ok(comments);
+            budget.remaining("Linear comments")?;
+            if seen >= end || (marker.is_some() && !items.is_empty()) || !pages.advance()? {
+                return Ok(Paged {
+                    items,
+                    page: requested.map_or(1, PageRequest::page),
+                    limit: requested.map_or(SIZE, PageRequest::limit),
+                    total_count: pages.after.is_none().then_some(seen),
+                    has_more: pages.after.is_some(),
+                });
             }
         }
     }
@@ -112,9 +156,10 @@ impl LinearProvider {
             return Err(PhasegentError::config("marker cannot be empty"));
         }
         let mut result = self
-            .list_comments(issue)?
+            .scan_comments(issue, None, Some(marker))?
+            .items
             .into_iter()
-            .find(|c| c.body.as_deref().is_some_and(|body| body.contains(marker)))
+            .next()
             .ok_or_else(|| {
                 PhasegentError::not_found("comment find-marker", "marker was not found")
             })?;

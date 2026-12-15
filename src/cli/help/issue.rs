@@ -136,7 +136,7 @@ pub(crate) fn issue_command_help_entry(command: &str) -> Option<(Capability, &'s
             Capability::IssueSearch,
             concat!(
                 "Usage: issue search (--query TEXT | --all) [--state open|closed|all] [--page N] [--limit N] [--include-body]\n\n",
-                "Bounded single-page search (default page 1, limit 50, max 100). Uses native pagination: Redmine limit/offset. Never fetches all pages for one invocation. Ordinary search is provider-fresh by default and automatically warms the selected local index with the returned full summaries (one provider request; index open/write failures are bounded stderr warnings only).\n\n",
+                "Bounded single-page search (default page 1, limit 50, max 100). Redmine uses limit/offset. Other providers may need multiple requests to reach the selected page. On Forgejo, Gitea, GitLab, Jira and Linear, each search scan has a cumulative 30-second budget. Ordinary search is provider-fresh by default and automatically warms the selected local index with the returned full summaries (index open/write failures are bounded stderr warnings only).\n\n",
                 "--query filters by subject/search text; empty or whitespace-only queries are rejected unless --all is given for a bounded listing of all visible issues.\n--state selects open (default all shows both), closed, or all.\n--page and --limit control the single page returned (page >=1, 1 <= limit <= 100).\nDefault output is compact metadata without bodies (id, number, title, state, html_url). Pass --include-body to include bounded bodies (byte cap 8192, truncated bodies report body_truncated: true).\nOutput envelope: { items: [...], page, limit, total_count?, has_more } where total_count is present when the provider returns it and has_more is derived from provider pagination metadata or item count.\n\n",
                 "When provider resolution, auth, network, or search fails for a non-empty --query, search falls back to the local lexical index without provider credential/network lookup. Fallback requires a known provider other than Gitea, GitLab or GitHub and a proven source/project scope from the live provider or explicit arguments; without both, and for any Gitea, GitLab or GitHub selection, the original error is preserved and no unscoped rows are returned. A scoped fallback returns { items: [{id, number, title, state, html_url, body?, body_truncated?, source?, project?, external_id?}], page, limit, total_count, has_more, data_source: \"local_index\", stale: true } with a concise stderr warning. Queryless --all has no fallback; with no local match/backend the original provider error is preserved. The index has no coverage/freshness model, so local-first is never the default; do not treat stale rows as fresh.\n\n",
                 "Gitea searches issues in one repository using the native query. Numeric keywords use the database; text results depend on the server indexer. No client-side sort is applied.\n\n",
@@ -196,7 +196,7 @@ pub(crate) fn issue_command_help_text(command: &str) -> Option<(Capability, Stri
     let (capability, entry) = issue_command_help_entry(command)?;
     let jira = match command {
         "search" => {
-            "\n\nJira Cloud searches the configured project live with enhanced JQL. --query is a literal phrase (up to 1024 printable characters), not JQL. --all omits the text filter. Open excludes the Done category. Cursor walks are limited to 20 requests of 50 issues."
+            "\n\nJira Cloud searches the configured project live with enhanced JQL. --query is a literal phrase (up to 1024 printable characters), not JQL. --all omits the text filter. Open excludes the Done category. Cursor walks are limited to 20 pages of up to 50 issues."
         }
         "create" => {
             "\n\nJira Cloud requires jiraIssueTypeId for this role. Only non-subtask types with compatible create metadata are supported. Missing mandatory inputs fail before creation."
@@ -214,7 +214,7 @@ pub(crate) fn issue_command_help_text(command: &str) -> Option<(Capability, Stri
     };
     let linear = match command {
         "search" => {
-            "\n\nLinear is live-only: --query uses searchIssues (1–1024 characters), --all uses issues without a query. Team and state filters run on the server. Cursor walks are limited to 20 requests of 50 rows each; narrow the query if the requested page is unreachable. Completed and canceled are closed."
+            "\n\nLinear is live-only: --query uses searchIssues (1–1024 characters), --all uses issues without a query. Team and state filters run on the server. Cursor walks are limited to 20 pages of up to 50 issues; narrow the query if the requested page is unreachable. Completed and canceled are closed."
         }
         "create" | "update" => {
             "\n\nLinear creates issues in the role’s linearTeamId team and updates only the description by verified issue UUID. Use the team issue number on the command line. No Git repository or project override is accepted."

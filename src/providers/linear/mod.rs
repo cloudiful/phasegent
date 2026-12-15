@@ -5,7 +5,7 @@ mod search;
 
 use crate::infra::{
     config_file::runtime,
-    http_client::{CONNECT_TIMEOUT, REQUEST_TIMEOUT},
+    http_client::{CONNECT_TIMEOUT, REQUEST_TIMEOUT, ScanBudget},
 };
 use crate::policy::{Capability, Role};
 use crate::providers::{ProviderCapabilities, api::PhasegentError};
@@ -124,12 +124,22 @@ impl LinearProvider {
         Ok(Self { config, client })
     }
     fn query(&self, query: &'static str, variables: Value) -> Result<Value, PhasegentError> {
+        self.query_with_budget(query, variables, ScanBudget::default())
+    }
+    fn query_with_budget(
+        &self,
+        query: &'static str,
+        variables: Value,
+        budget: ScanBudget,
+    ) -> Result<Value, PhasegentError> {
         let response = self
             .client
             .post(API)
             .json(&json!({"query":query,"variables":variables}))
-            .send()
-            .map_err(|_| failure("Linear request failed"))?;
+            .timeout(budget.remaining("Linear GraphQL")?)
+            .send();
+        budget.remaining("Linear GraphQL")?;
+        let response = response.map_err(|_| failure("Linear request failed"))?;
         let status = response.status().as_u16();
         if status != 200 {
             return Err(PhasegentError::Http {
@@ -143,7 +153,9 @@ impl LinearProvider {
                 .into(),
             });
         }
-        envelope(response.json().map_err(|_| invalid())?)
+        let data = response.json();
+        budget.remaining("Linear GraphQL")?;
+        envelope(data.map_err(|_| invalid())?)
     }
 }
 fn failure(message: &str) -> PhasegentError {

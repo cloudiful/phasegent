@@ -54,12 +54,20 @@ impl LinearProvider {
     }
 
     pub(super) fn native_issue(&self, number: u64) -> Result<NativeIssue, PhasegentError> {
+        self.native_with_budget(number, super::ScanBudget::default())
+    }
+    pub(super) fn native_with_budget(
+        &self,
+        number: u64,
+        budget: super::ScanBudget,
+    ) -> Result<NativeIssue, PhasegentError> {
         if !(1..=MAX_NUMBER).contains(&number) {
             return Err(PhasegentError::config(
                 "Linear issue number must be a positive safe integer",
             ));
         }
-        let data = self.query(GET, json!({"team":self.team_id(),"number":number}))?;
+        let data =
+            self.query_with_budget(GET, json!({"team":self.team_id(),"number":number}), budget)?;
         let connection = &data["issues"];
         if connection["pageInfo"]["hasNextPage"] != false {
             return Err(invalid());
