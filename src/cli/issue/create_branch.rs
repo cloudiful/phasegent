@@ -13,6 +13,7 @@ use crate::providers::{ProviderDispatcher, ProviderKind};
 /// Inputs for [`report_create_branch_links`], bundled to stay under the
 /// argument-count lint.
 pub(crate) struct CreateBranchLinks<'a> {
+    pub role: crate::policy::Role,
     pub provider: &'a ProviderDispatcher,
     pub provider_kind: ProviderKind,
     pub issue_number: u64,
@@ -69,6 +70,7 @@ fn link_explicit(
 /// durable link (protected names refuse the link).
 pub(crate) fn report_create_branch_links(params: &CreateBranchLinks<'_>) {
     let CreateBranchLinks {
+        role,
         provider,
         provider_kind,
         issue_number,
@@ -95,7 +97,7 @@ pub(crate) fn report_create_branch_links(params: &CreateBranchLinks<'_>) {
             match crate::providers::index_store::provider_scope(provider) {
                 Ok(scope) => {
                     let occupancy = crate::cli::issue_closure::ClosureOccupancy::task_aware(
-                        crate::policy::Role::Orchestrator,
+                        *role,
                         (*context).clone(),
                     );
                     crate::cli::report_local_warnings(

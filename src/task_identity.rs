@@ -153,6 +153,14 @@ pub(crate) fn canonical_instance(
             )?;
             Ok(config.api_base().to_owned())
         }
+        ProviderKind::Linear => {
+            if endpoint != Some(crate::providers::linear::API)
+                || !crate::providers::linear::uuid(project)
+            {
+                return Err("invalid Linear scope".to_owned());
+            }
+            Ok(crate::providers::linear::API.to_owned())
+        }
         ProviderKind::Github => {
             let endpoint = endpoint
                 .ok_or_else(|| "GitHub task identity requires an instance endpoint".to_owned())?;

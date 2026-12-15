@@ -176,6 +176,11 @@ pub(crate) fn execute_status_with_caller(
                 Ok(ProviderKind::Gitea) => {
                     return super::provider_error(PhasegentError::not_supported("gitea", "status"));
                 }
+                Ok(ProviderKind::Linear) => {
+                    return super::provider_error(PhasegentError::not_supported(
+                        "linear", "status",
+                    ));
+                }
                 Ok(ProviderKind::Github) => {
                     return super::provider_error(PhasegentError::not_supported(
                         "github", "status",
@@ -243,6 +248,9 @@ pub(crate) fn execute_status_with_caller(
             }
             ProviderDispatcher::Gitea(_) => {
                 super::provider_error(PhasegentError::not_supported("gitea", "status"))
+            }
+            ProviderDispatcher::Linear(_) => {
+                super::provider_error(PhasegentError::not_supported("linear", "status"))
             }
             ProviderDispatcher::Github(_) => {
                 super::provider_error(PhasegentError::not_supported("github", "status"))
@@ -377,6 +385,9 @@ pub(crate) fn execute_status_with_caller(
             ProviderDispatcher::Gitea(_) => {
                 super::provider_error(PhasegentError::not_supported("gitea", "status"))
             }
+            ProviderDispatcher::Linear(_) => {
+                super::provider_error(PhasegentError::not_supported("linear", "status"))
+            }
             ProviderDispatcher::Github(_) => {
                 super::provider_error(PhasegentError::not_supported("github", "status"))
             }
@@ -487,6 +498,9 @@ pub(crate) fn execute_status_with_caller(
             }
             ProviderDispatcher::Gitea(_) => {
                 super::provider_error(PhasegentError::not_supported("gitea", "status"))
+            }
+            ProviderDispatcher::Linear(_) => {
+                super::provider_error(PhasegentError::not_supported("linear", "status"))
             }
             ProviderDispatcher::Github(_) => {
                 super::provider_error(PhasegentError::not_supported("github", "status"))

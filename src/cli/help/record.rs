@@ -57,7 +57,9 @@ pub(crate) fn print_record_command_help(role: Option<Role>, command: &str) {
         }
         _ => return,
     };
-    println!("{text}");
+    println!(
+        "{text}\n\nLinear uses team issue numbers and lowercase UUID record IDs. Scans are limited to 20 requests of 50 comments each. Creation fails if Markdown changes the stored header or body; inspect the stored comment before retrying."
+    );
 }
 
 /// The create page spells out the field rules and the retry contract,

@@ -177,6 +177,11 @@ fn execute(invocation: crate::command::Invocation) -> i32 {
                 Ok(provider) => provider,
                 Err(error) => return provider_error(error),
             };
+            if provider == ProviderKind::Linear
+                && let Err(error) = provider_invocation.validate_linear()
+            {
+                return provider_error(error);
+            }
             match auth::setup_provider(
                 role,
                 provider.as_str(),
@@ -559,6 +564,15 @@ pub(crate) fn provider_for(
             }
             let config = crate::providers::gitea::GiteaConfig::resolve(role, api_base, repository)?;
             ProviderDispatcher::gitea(role, config)
+        }
+        ProviderKind::Linear => {
+            crate::providers::linear::validate_options(
+                api_base,
+                repository,
+                project_id,
+                close_status_id,
+            )?;
+            ProviderDispatcher::linear(role, crate::providers::linear::LinearConfig::resolve(role)?)
         }
         ProviderKind::Github => {
             if project_id.is_some() || close_status_id.is_some() {

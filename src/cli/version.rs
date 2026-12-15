@@ -59,6 +59,9 @@ pub(crate) fn execute_version_with_caller(
         Ok(ProviderKind::Gitea) => {
             return super::provider_error(PhasegentError::not_supported("gitea", "version"));
         }
+        Ok(ProviderKind::Linear) => {
+            return super::provider_error(PhasegentError::not_supported("linear", "version"));
+        }
         Ok(ProviderKind::Github) => {
             return super::provider_error(PhasegentError::not_supported("github", "version"));
         }

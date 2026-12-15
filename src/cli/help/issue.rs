@@ -116,7 +116,7 @@ pub(crate) fn issue_command_help_entry(command: &str) -> Option<(Capability, &'s
     let entry = match command {
         "get" => (
             Capability::IssueRead,
-            "Usage: issue get <NUMBER> [<NUMBER>...] (at most 20, unique, positive)\n\nOne number returns the legacy single-issue object. Two or more return an {issues, errors} envelope: successes and per-number failures are collected side by side so one missing issue never discards the rest; the exit code is 0 only when every fetch succeeds. Index warming follows single-get policy. Gitea, GitHub and GitLab reads are live-only. Gitea uses --repository owner/repo or a matching origin on the role's trusted instance, including its deployment prefix. Pull requests are rejected. GitHub uses --repository owner/repo or a github.com HTTPS/SSH origin, rejects pull requests, and connects only to https://api.github.com.",
+            "Usage: issue get <NUMBER> [<NUMBER>...] (at most 20, unique, positive)\n\nOne number returns the legacy single-issue object. Two or more return an {issues, errors} envelope: successes and per-number failures are collected side by side so one missing issue never discards the rest; the exit code is 0 only when every fetch succeeds. Index warming follows single-get policy. Gitea, GitHub and GitLab reads are live-only. Gitea uses --repository owner/repo or a matching origin on the role's trusted instance, including its deployment prefix. Pull requests are rejected. Linear reads live by team issue number (numeric id and number), requires the role’s linearTeamId UUID, ignores Git origin and uses only https://api.linear.app/graphql. Completed and canceled are closed. GitHub uses --repository owner/repo or a github.com HTTPS/SSH origin, rejects pull requests, and connects only to https://api.github.com.",
         ),
 
         "search" => (
@@ -181,9 +181,24 @@ pub(crate) fn issue_command_help_entry(command: &str) -> Option<(Capability, &'s
 /// capturing stdout.
 pub(crate) fn issue_command_help_text(command: &str) -> Option<(Capability, String)> {
     let (capability, entry) = issue_command_help_entry(command)?;
+    let linear = match command {
+        "search" => {
+            "\n\nLinear is live-only: --query uses searchIssues (1–1024 characters), --all uses issues without a query. Team and state filters run on the server. Cursor walks are limited to 20 requests of 50 rows each; narrow the query if the requested page is unreachable. Completed and canceled are closed."
+        }
+        "create" | "update" => {
+            "\n\nLinear creates issues in the role’s linearTeamId team and updates only the description by verified issue UUID. Use the team issue number on the command line. No Git repository or project override is accepted."
+        }
+        "close" => {
+            "\n\nLinear moves an active issue to the team’s only completed state. Missing or ambiguous completed states fail; completed or canceled issues are already closed. No archive or delete is performed."
+        }
+        "bind" | "unbind" | "status" | "branches" => {
+            "\n\nLinear links use the role’s linearTeamId UUID as project and the team issue number. No Git inference or local issue-index state is used for Linear."
+        }
+        _ => "",
+    };
     Some((
         capability,
-        format!("{entry}\n\n{}", capability.description()),
+        format!("{entry}{linear}\n\n{}", capability.description()),
     ))
 }
 

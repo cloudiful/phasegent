@@ -269,6 +269,7 @@ pub(crate) fn project_run_with_credential(
         ProviderKind::Local => Ok(()),
         ProviderKind::Forgejo => Err(PhasegentError::not_supported("forgejo", "time tracking")),
         ProviderKind::Gitea => Err(PhasegentError::not_supported("gitea", "time tracking")),
+        ProviderKind::Linear => Err(PhasegentError::not_supported("linear", "time tracking")),
         ProviderKind::Github => Err(PhasegentError::not_supported("github", "time tracking")),
         ProviderKind::Gitlab => Err(PhasegentError::not_supported("gitlab", "time tracking")),
     }

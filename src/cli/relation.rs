@@ -78,6 +78,12 @@ pub(crate) fn execute_relation_with_caller(
                 capability.operation(),
             ));
         }
+        Ok(ProviderKind::Linear) => {
+            return super::provider_error(PhasegentError::not_supported(
+                "linear",
+                capability.operation(),
+            ));
+        }
         Ok(ProviderKind::Github) => {
             return super::provider_error(PhasegentError::not_supported(
                 "github",

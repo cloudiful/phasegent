@@ -68,7 +68,7 @@ pub(super) fn execute_acquire_seeded(
 ) -> i32 {
     let repo_path = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     execute_acquire_at(
-        issue, session, format, isolate, base, setup, runner, &repo_path,
+        issue, session, format, isolate, base, setup, runner, &repo_path, None,
     )
 }
 
@@ -81,6 +81,7 @@ pub(super) fn execute_acquire_seeded(
 /// and every other selection keeps the legacy numeric path exactly as before.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn execute_acquire_scoped(
+    credential: crate::policy::Role,
     issue: u64,
     session: Option<&str>,
     format: &str,
@@ -92,10 +93,8 @@ pub(super) fn execute_acquire_scoped(
     task: Option<&crate::task_identity::TaskBinding>,
 ) -> i32 {
     let repo_path = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-    let occupancy = crate::cli::issue_closure::ClosureOccupancy::task_aware(
-        crate::policy::Role::Orchestrator,
-        context.clone(),
-    );
+    let occupancy =
+        crate::cli::issue_closure::ClosureOccupancy::task_aware(credential, context.clone());
     if let Some(binding) = task {
         return execute_acquire_at_scoped(
             issue,
@@ -115,12 +114,12 @@ pub(super) fn execute_acquire_scoped(
     // resolved scope; a legacy-capable provider (Redmine, Local) keeps the
     // unscoped numeric path. The decision is a capability, never a kind or
     // selection-string comparison.
-    let legacy_numeric_leases = match context.capabilities(crate::policy::Role::Orchestrator) {
+    let legacy_numeric_leases = match context.capabilities(credential) {
         Ok(capabilities) => capabilities.legacy_numeric_leases,
         Err(error) => return structured_error(error.json(), 1),
     };
     if !legacy_numeric_leases {
-        let scope = match context.resolved_scope(crate::policy::Role::Orchestrator) {
+        let scope = match context.resolved_scope(credential) {
             Ok(Some(scope)) => scope,
             Ok(None) => {
                 return structured_error(
@@ -145,7 +144,15 @@ pub(super) fn execute_acquire_scoped(
         )
     } else {
         execute_acquire_at(
-            issue, session, format, isolate, base, setup, runner, &repo_path,
+            issue,
+            session,
+            format,
+            isolate,
+            base,
+            setup,
+            runner,
+            &repo_path,
+            Some(&occupancy),
         )
     }
 }
@@ -325,6 +332,7 @@ pub(crate) fn execute_acquire_at(
     setup: Option<&crate::cli::issue::sync::SyncSetup>,
     runner: &dyn crate::worktree::WorktreeRunner,
     repo_path: &std::path::Path,
+    foreign_state: Option<&dyn crate::worktree::occupancy::ForeignIssueState>,
 ) -> i32 {
     let _ = format; // only "json" is accepted at the parser layer
     // Resolve the session before any storage / git work so a missing,
@@ -346,10 +354,6 @@ pub(crate) fn execute_acquire_at(
         }
     };
     crate::output::progress::stage("worktree acquire: preparing the worktree");
-    let occupancy = crate::cli::issue_closure::ClosureOccupancy::task_aware(
-        crate::policy::Role::Orchestrator,
-        crate::cli::provider_context::ProviderContext::default(),
-    );
     let host_api = crate::worktree::opencode::ProcessOpenCodeApi::new();
     let options = crate::worktree::AcquireOptions {
         cache_base: None,
@@ -375,7 +379,7 @@ pub(crate) fn execute_acquire_at(
             issue,
             &session.id,
             options,
-            Some(&occupancy),
+            foreign_state,
             Some(&host_api),
         )
     } else {
@@ -385,7 +389,7 @@ pub(crate) fn execute_acquire_at(
             issue,
             &session.id,
             options,
-            Some(&occupancy),
+            foreign_state,
             Some(&host_api),
         )
     };

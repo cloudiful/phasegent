@@ -286,6 +286,18 @@ pub(crate) fn execute_record_with_caller(
             exit
         }
         RecordCommand::Get { issue, record } => {
+            let context = super::provider_context::ProviderContext::from_parts(
+                provider_kind,
+                api_base,
+                repository,
+                project_id,
+                close_status_id,
+            );
+            if let Err(code) =
+                super::comment::check_native_id(role, &context, issue, record, "record get")
+            {
+                return code;
+            }
             let provider = match scoped_provider(issue) {
                 Ok(value) => value,
                 Err(error) => return super::provider_error(error),

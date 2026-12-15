@@ -102,6 +102,21 @@ pub(crate) fn resolve_link_scope_with_options(
                 project: config.repository().to_owned(),
             }))
         }
+        "linear" => {
+            crate::providers::linear::validate_options(
+                api_base,
+                repository,
+                project_id,
+                close_status_id,
+            )
+            .map_err(|e| e.to_string())?;
+            let config = crate::providers::linear::LinearConfig::resolve(effective)
+                .map_err(|e| e.to_string())?;
+            Ok(Some(LinkScope {
+                provider: literal,
+                project: config.team_id().to_owned(),
+            }))
+        }
         "github" => {
             if project_id.is_some() || close_status_id.is_some() {
                 return Err("GitHub does not support --project-id or --close-status-id".to_owned());
