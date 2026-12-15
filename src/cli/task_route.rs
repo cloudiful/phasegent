@@ -1148,6 +1148,9 @@ pub(crate) fn attach_created_task_to_branch(
             .to_owned()
     })?;
     let storage = Storage::open()?;
+    if !storage.table_exists("branch_issue_links")? {
+        return Ok(());
+    }
     let rows = crate::branch_links::reads::issues_for_branch(
         &storage.connection,
         &repo_key,

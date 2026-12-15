@@ -17,8 +17,12 @@ mod create_branch;
 #[path = "sync.rs"]
 pub(crate) mod sync;
 
-fn remote_only_github(kind: ProviderKind, repository: Option<&str>) -> bool {
-    if kind != ProviderKind::Github || repository.is_none() {
+fn remote_only_repository(kind: ProviderKind, repository: Option<&str>) -> bool {
+    if !matches!(
+        kind,
+        ProviderKind::Github | ProviderKind::Forgejo | ProviderKind::Gitea | ProviderKind::Gitlab
+    ) || repository.is_none()
+    {
         return false;
     }
     let Ok(cwd) = std::env::current_dir() else {
@@ -459,7 +463,7 @@ pub(crate) fn execute_issue_with_caller(
                     // issue; it reports an actionable adoption warning.
                     let mut created_task: Option<crate::task_identity::TaskBinding> = None;
                     match super::task_route::persist_created_issue(&provider, summary.number) {
-                        Ok((_, false)) if remote_only_github(provider_kind, repository) => {}
+                        Ok((_, false)) if remote_only_repository(provider_kind, repository) => {}
                         Ok((binding, repo_associated)) => {
                             super::report_local_warnings(
                                 "issue create",
@@ -830,7 +834,7 @@ pub(crate) fn execute_issue_with_caller(
                     // carry NULL scope that the scoped pass cannot prove; a
                     // routed close never runs that pass and stays exact-only.
                     if let Some(scope) = scoped_release.as_ref()
-                        && !remote_only_github(provider_kind, repository)
+                        && !remote_only_repository(provider_kind, repository)
                     {
                         let closure = match &routed_task {
                             Some(_) => {

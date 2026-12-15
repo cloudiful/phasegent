@@ -228,6 +228,17 @@ pub fn auto_transition_timer(
     {
         return AutoTimerOutcome::Skipped;
     }
+    if matches!(
+        crate::providers::redmine::model::canonical_status_name(status_name),
+        Some("Resolved" | "Closed" | "Cancelled")
+    ) {
+        return match close_issue_runs(issue) {
+            Ok(_) => AutoTimerOutcome::Skipped,
+            Err(error) => AutoTimerOutcome::Warning {
+                reason: format!("close previous auto-run failed: {error}"),
+            },
+        };
+    }
     let (role, fallback) = status_to_agent_role(status_name);
     let phase = status_name.to_owned();
     let mut finished_runs: Vec<String> = Vec::new();
