@@ -238,6 +238,9 @@ pub(crate) fn prepare_at_admission(invocation: &Invocation) -> bool {
         Command::Doctor | Command::ConfigShow | Command::ConfigProviderGet => true,
         Command::Issue(IssueCommand::Branches { .. } | IssueCommand::StatusBranch) => false,
         Command::Issue(IssueCommand::UploadAttachment { .. }) => false,
+        Command::Issue(IssueCommand::Snapshot { .. }) => {
+            invocation.caller == CallerContext::Operator
+        }
         Command::Issue(IssueCommand::Bind { .. } | IssueCommand::Unbind { .. }) => {
             invocation.provider != Some(ProviderKind::Local)
         }

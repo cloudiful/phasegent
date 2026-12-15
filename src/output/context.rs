@@ -447,6 +447,7 @@ pub fn label_for(command: &Command) -> &'static str {
     match command {
         Command::Issue(IssueCommand::Get { .. })
         | Command::Issue(IssueCommand::GetBatch { .. }) => "issue get",
+        Command::Issue(IssueCommand::Snapshot { .. }) => "issue snapshot",
         Command::Issue(IssueCommand::Search { .. }) => "issue search",
         Command::Issue(IssueCommand::Create { .. }) => "issue create",
         Command::Issue(IssueCommand::Update { .. }) => "issue update",

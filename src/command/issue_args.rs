@@ -1,5 +1,8 @@
 #[derive(Debug)]
 pub enum IssueCommand {
+    Snapshot {
+        number: u64,
+    },
     Get {
         number: u64,
     },

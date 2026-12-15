@@ -467,6 +467,7 @@ pub(crate) fn prepare_config() -> Result<(), i32> {
 fn shows_progress(command: &Command) -> bool {
     use crate::command::WorktreeCommand;
     match command {
+        Command::Issue(IssueCommand::Snapshot { .. }) => false,
         Command::Issue(_)
         | Command::Comment(_)
         | Command::Record(_)

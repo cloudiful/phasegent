@@ -14,6 +14,10 @@ this one and load on demand.
 - `references/protocol.md` — shared protocol: tracking modes, role gates, the
   record and marker contracts, result shapes, worktree directory rules, and the
   human-operator-only `admin` boundary.
+- In Codex CLI, read `references/codex.md` next for offline assistance with
+  user-supplied issue snapshots. Stop there; no role reference applies.
+  If either reference is missing, stop and ask a human to refresh the skill
+  from a trusted shell. Do not run the installer in Codex.
 - In OpenCode, read `references/opencode.md` next for native execution.
 - In Pi, read `references/pi.md` next. Provider reads and separately
   confirmed snapshot Explore do not select a session role.
@@ -26,7 +30,7 @@ this one and load on demand.
 - `references/reviewer.md` — one independent review round and the VERDICT.
 - `references/explore.md` — read-only recon.
 
-If any required reference is missing, refresh with `phasegent skill install` from a
+In OpenCode or Pi, if a reference is missing, run `phasegent skill install` from a
 managed project shell (or `phasegent skill install --project` for the current
 checkout) and retry.
 

@@ -44,12 +44,16 @@ pub(crate) enum RoleAccess {
     /// `Role::Admin` only (human-operator provisioning). Every AI role is
     /// denied.
     AdminOnly,
+    OperatorOnly,
 }
 
 impl RoleAccess {
     /// Whether an invocation without a role context is accepted.
     pub(crate) const fn allows_roleless(self) -> bool {
-        matches!(self, Self::Open | Self::RolelessOrOnly(_))
+        matches!(
+            self,
+            Self::Open | Self::RolelessOrOnly(_) | Self::OperatorOnly
+        )
     }
 
     /// Whether an explicit role may run the command.
@@ -59,6 +63,7 @@ impl RoleAccess {
             Self::RolelessOrOnly(roles) | Self::Only(roles) => role_in_list(role, roles),
             Self::Capability(capability) => role.allows(capability),
             Self::AdminOnly => matches!(role, Role::Admin),
+            Self::OperatorOnly => false,
         }
     }
 
