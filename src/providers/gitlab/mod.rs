@@ -170,6 +170,25 @@ fn next_page(
     item_count: usize,
     operation: &str,
 ) -> Result<Option<u64>, PhasegentError> {
+    match parse_next_page(headers, current, MAX_PAGES, operation)? {
+        Some(next) => Ok(next),
+        None if item_count < PER_PAGE => Ok(None),
+        None => Err(PhasegentError::pagination(
+            operation,
+            &format!(
+                "page {current} returned a full page without an X-Next-Page header; completion \
+                 cannot be proven"
+            ),
+        )),
+    }
+}
+
+fn parse_next_page(
+    headers: &HeaderMap,
+    current: u64,
+    max_pages: u64,
+    operation: &str,
+) -> Result<Option<Option<u64>>, PhasegentError> {
     let mut observed: Option<Option<u64>> = None;
     for value in headers.get_all(NEXT_PAGE) {
         let text = value
@@ -185,13 +204,13 @@ fn next_page(
                     "GitLab returned a non-numeric X-Next-Page value",
                 )
             })?;
-            if next == 0 || next > MAX_PAGES {
+            if next == 0 || next > max_pages {
                 return Err(PhasegentError::pagination(
                     operation,
                     "GitLab returned an out-of-range X-Next-Page value",
                 ));
             }
-            if next != current + 1 {
+            if Some(next) != current.checked_add(1) {
                 return Err(PhasegentError::pagination(
                     operation,
                     "X-Next-Page did not advance exactly one page from the current page; \
@@ -208,17 +227,7 @@ fn next_page(
         }
         observed = Some(parsed);
     }
-    match observed {
-        Some(next) => Ok(next),
-        None if item_count < PER_PAGE => Ok(None),
-        None => Err(PhasegentError::pagination(
-            operation,
-            &format!(
-                "page {current} returned a full page without an X-Next-Page header; completion \
-                 cannot be proven"
-            ),
-        )),
-    }
+    Ok(observed)
 }
 
 fn page_fingerprint(raw: &str, operation: &str) -> Result<String, PhasegentError> {

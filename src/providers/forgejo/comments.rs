@@ -73,23 +73,20 @@ impl ForgejoProvider {
     pub(super) fn issue_comments(&self, issue: u64) -> Result<Vec<CommentOutput>, PhasegentError> {
         self.load_issue(issue, &self.repository()?)?;
         let index = issue.to_string();
-        let request = self
-            .http
-            .request(Method::GET, &["issues", &index, "comments"])?;
-        let (comments, headers, _) = self
-            .http
-            .get_page::<Vec<Comment>>(request, "comment list")?;
-        if super::total_count(&headers, "comment list")?
-            .is_some_and(|total| total != comments.len() as u64)
-        {
-            return Err(PhasegentError::pagination(
-                "comment list",
-                "collection does not match reported total",
-            ));
-        }
+        let comments =
+            self.collect::<Comment>(&["issues", &index, "comments"], &[], "comment list")?;
+        let mut ids = std::collections::HashSet::new();
         comments
             .into_iter()
-            .map(|comment| self.comment_output(issue, comment, None, true))
+            .map(|comment| {
+                if !ids.insert(comment.id) {
+                    return Err(PhasegentError::pagination(
+                        "comment list",
+                        "duplicate comment id",
+                    ));
+                }
+                self.comment_output(issue, comment, None, true)
+            })
             .collect()
     }
 
