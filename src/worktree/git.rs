@@ -49,6 +49,57 @@ pub fn worktree_add_from(
     Ok(())
 }
 
+pub(super) fn add_locked_pi(
+    runner: &dyn WorktreeRunner,
+    source: &Path,
+    target: &Path,
+    branch: &str,
+    head: &str,
+    identity: &str,
+) -> Result<(), WorktreeError> {
+    let failed = || WorktreeError::new("git", "locked worktree creation could not be verified");
+    let path = target.to_str().ok_or_else(failed)?;
+    if head_rev(runner, source)?.as_deref() != Some(head)
+        || runner
+            .run(
+                &[
+                    "worktree",
+                    "add",
+                    "--lock",
+                    "--reason",
+                    "phasegent-pi",
+                    "-b",
+                    branch,
+                    path,
+                    head,
+                ],
+                source,
+            )?
+            .status
+            != 0
+    {
+        return Err(failed());
+    }
+    let (dir, common) = checkout_git_dirs(runner, target)?;
+    let lock = Path::new(&dir).join("locked");
+    let metadata = std::fs::symlink_metadata(&lock).map_err(|_| failed())?;
+    if common != identity
+        || dir == common
+        || !metadata.is_file()
+        || metadata.len() > 32
+        || !matches!(
+            std::fs::read(&lock).as_deref(),
+            Ok(b"phasegent-pi" | b"phasegent-pi\n")
+        )
+        || checkout_root(runner, target)? != target
+        || head_rev(runner, target)?.as_deref() != Some(head)
+        || current_branch_for(runner, target)? != branch
+    {
+        return Err(failed());
+    }
+    Ok(())
+}
+
 /// True when `reference` resolves to a commit in `repo_path`.
 ///
 /// `git rev-parse --verify --quiet <ref>^{commit}` is a network-free,
@@ -209,6 +260,8 @@ pub fn worktree_remove(
     repo_root: &Path,
     target: &Path,
 ) -> Result<(), WorktreeError> {
+    super::cache::guard_clean_cache(target)
+        .map_err(|reason| WorktreeError::new("state", reason))?;
     let target_str = target.to_string_lossy();
     let output = runner.run(&["worktree", "remove", &target_str], repo_root)?;
     if output.status != 0 {

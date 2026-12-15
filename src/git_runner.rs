@@ -82,6 +82,7 @@ impl Default for ProcessGitRunner {
 impl ProcessGitRunner {
     fn output(&self, args: &[&str]) -> Result<std::process::Output, GitError> {
         let mut command = Command::new("git");
+        crate::host_context::prepare_git(&mut command);
         command.args(args);
         if let Some(workdir) = &self.workdir {
             command.current_dir(workdir);

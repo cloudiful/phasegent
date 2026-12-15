@@ -72,6 +72,20 @@ pub(super) fn execute_acquire_seeded(
     )
 }
 
+pub(super) fn task_scope(
+    binding: &crate::task_identity::TaskBinding,
+    issue: u64,
+) -> Result<crate::worktree::WorktreeScope, crate::worktree::WorktreeError> {
+    let key = binding.key();
+    crate::worktree::WorktreeScope::for_task(
+        key.provider(),
+        key.project(),
+        issue,
+        binding.task_id(),
+        key.instance(),
+    )
+}
+
 /// The scoped acquire dispatcher.
 ///
 /// A number that resolved to a durable task in this repository is acquired
@@ -210,13 +224,7 @@ fn execute_acquire_at_scoped(
                     1,
                 );
             }
-            match crate::worktree::WorktreeScope::for_task(
-                key.provider(),
-                key.project(),
-                issue,
-                binding.task_id(),
-                key.instance(),
-            ) {
+            match task_scope(binding, issue) {
                 Ok(scope) => scope,
                 Err(error) => {
                     return structured_error(

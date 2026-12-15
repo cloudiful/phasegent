@@ -41,7 +41,14 @@ pub(crate) fn acquire(repo_identity: &str) -> Result<OperationLock, WorktreeErro
     if let Some(parent) = path.parent() {
         create_private_dir(parent)?;
     }
-    let file = OpenOptions::new()
+    open_lock(path, OpenOptions::new())
+}
+
+pub(super) fn open_lock(
+    path: PathBuf,
+    mut options: OpenOptions,
+) -> Result<OperationLock, WorktreeError> {
+    let file = options
         .read(true)
         .write(true)
         .create(true)
@@ -69,7 +76,7 @@ pub(crate) fn acquire(repo_identity: &str) -> Result<OperationLock, WorktreeErro
     }
 }
 
-fn lock_path(repo_identity: &str) -> Result<PathBuf, WorktreeError> {
+pub(super) fn lock_path(repo_identity: &str) -> Result<PathBuf, WorktreeError> {
     let base = super::naming::cache_base_dir()
         .ok_or_else(|| WorktreeError::new("storage", "could not resolve phasegent cache dir"))?;
     let fingerprint = super::naming::compute_fingerprint(repo_identity);

@@ -16,7 +16,7 @@ export function hostConflict(ctx) {
   });
 }
 
-function outside(root, file) {
+export function outside(root, file) {
   const path = relative(root, file);
   return isAbsolute(path) || path.startsWith(`..${sep}`);
 }
@@ -27,8 +27,12 @@ function executable(cwd) {
     if (!isAbsolute(configured)) throw new Error("Absolute CLI path required");
     return configured;
   }
+  return externalExecutable(cwd, "phasegent");
+}
+
+export function externalExecutable(cwd, program) {
   const root = realpathSync(cwd);
-  const name = process.platform === "win32" ? "phasegent.exe" : "phasegent";
+  const name = process.platform === "win32" ? `${program}.exe` : program;
   for (const dir of (process.env.PATH ?? "").split(delimiter)) {
     if (!isAbsolute(dir)) continue;
     try {
