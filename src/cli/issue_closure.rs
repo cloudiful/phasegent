@@ -1149,7 +1149,7 @@ impl IssueStateReader for ConfiguredIssueStateReader {
         }
         if !matches!(
             provider,
-            "forgejo" | "gitea" | "github" | "linear" | "gitlab" | "local"
+            "forgejo" | "gitea" | "github" | "jira" | "linear" | "gitlab" | "local"
         ) {
             // Validate the explicit selection only to surface a conflict; the
             // configured endpoint is never historical ownership proof.
@@ -1436,6 +1436,17 @@ fn scoped_instance(
             }
             Ok(trusted.api_base().to_owned())
         }
+        "jira" => {
+            context.validate_jira().map_err(provider_lookup_error)?;
+            let root = crate::providers::jira::scope_root(project).ok_or_else(|| {
+                provider_lookup_error(crate::providers::api::PhasegentError::config(
+                    "invalid Jira scope",
+                ))
+            })?;
+            crate::providers::jira::JiraConfig::pinned(role, &root, project)
+                .map_err(provider_lookup_error)?;
+            Ok(root)
+        }
         "linear" => {
             context.validate_linear().map_err(provider_lookup_error)?;
             crate::providers::linear::LinearConfig::pinned(
@@ -1579,6 +1590,12 @@ fn scoped_provider(
                 .map_err(provider_lookup_error)?;
             ProviderDispatcher::gitea(role, config).map_err(provider_lookup_error)
         }
+        "jira" => ProviderDispatcher::jira(
+            role,
+            crate::providers::jira::JiraConfig::pinned(role, &instance, project)
+                .map_err(provider_lookup_error)?,
+        )
+        .map_err(provider_lookup_error),
         "linear" => ProviderDispatcher::linear(
             role,
             crate::providers::linear::LinearConfig::pinned(role, &instance, project)
@@ -1865,7 +1882,7 @@ impl IssueStateReader for TaskAwareIssueStateReader {
             (None, _) => {
                 if !matches!(
                     provider,
-                    "forgejo" | "gitea" | "github" | "linear" | "gitlab" | "local"
+                    "forgejo" | "gitea" | "github" | "jira" | "linear" | "gitlab" | "local"
                 ) {
                     // A sidecar with no instance cannot prove historical
                     // ownership through the configured endpoint. Validate the

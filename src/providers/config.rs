@@ -21,6 +21,7 @@ pub enum ProviderKind {
     Local,
     Gitea,
     Forgejo,
+    Jira,
     Linear,
     Github,
     Gitlab,
@@ -33,6 +34,7 @@ impl ProviderKind {
             Self::Local => "local",
             Self::Gitea => "gitea",
             Self::Forgejo => "forgejo",
+            Self::Jira => "jira",
             Self::Linear => "linear",
             Self::Github => "github",
             Self::Gitlab => "gitlab",
@@ -55,11 +57,12 @@ impl FromStr for ProviderKind {
             "local" => Ok(Self::Local),
             "gitea" => Ok(Self::Gitea),
             "forgejo" => Ok(Self::Forgejo),
+            "jira" => Ok(Self::Jira),
             "linear" => Ok(Self::Linear),
             "github" => Ok(Self::Github),
             "gitlab" => Ok(Self::Gitlab),
             _ => Err(format!(
-                "invalid provider '{value}'; expected redmine, local, forgejo, gitea, gitlab, github, or linear"
+                "invalid provider '{value}'; expected redmine, local, forgejo, gitea, gitlab, github, linear, or jira"
             )),
         }
     }
@@ -341,7 +344,7 @@ mod tests {
         let error = "wrong".parse::<ProviderKind>().unwrap_err();
         assert_eq!(
             error,
-            "invalid provider 'wrong'; expected redmine, local, forgejo, gitea, gitlab, github, or linear"
+            "invalid provider 'wrong'; expected redmine, local, forgejo, gitea, gitlab, github, linear, or jira"
         );
     }
 }

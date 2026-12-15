@@ -102,6 +102,22 @@ pub(crate) fn resolve_link_scope_with_options(
                 project: config.repository().to_owned(),
             }))
         }
+        "jira" => {
+            let effective = role.ok_or("Jira scope requires a caller role")?;
+            crate::providers::jira::validate_options(
+                api_base,
+                repository,
+                project_id,
+                close_status_id,
+            )
+            .map_err(|e| e.to_string())?;
+            let config = crate::providers::jira::JiraConfig::resolve(effective)
+                .map_err(|e| e.to_string())?;
+            Ok(Some(LinkScope {
+                provider: literal,
+                project: config.project_scope().to_owned(),
+            }))
+        }
         "linear" => {
             crate::providers::linear::validate_options(
                 api_base,

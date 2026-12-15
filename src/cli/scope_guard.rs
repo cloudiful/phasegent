@@ -151,6 +151,15 @@ pub(crate) fn resolved_scope_read_only(
             )?;
             Ok(Some(("gitea", config.repository().to_owned())))
         }
+        ProviderKind::Jira => {
+            context.validate_jira()?;
+            Ok(Some((
+                "jira",
+                crate::providers::jira::JiraConfig::resolve(role)?
+                    .project_scope()
+                    .to_owned(),
+            )))
+        }
         ProviderKind::Linear => {
             context.validate_linear()?;
             Ok(Some((
@@ -191,6 +200,7 @@ fn resolved_scope(provider: &ProviderDispatcher) -> Option<(&'static str, &str)>
     match provider {
         ProviderDispatcher::Forgejo(forgejo) => Some(("forgejo", forgejo.repository_scope())),
         ProviderDispatcher::Gitea(gitea) => Some(("gitea", gitea.repository_scope())),
+        ProviderDispatcher::Jira(p) => Some(("jira", p.project_scope())),
         ProviderDispatcher::Linear(p) => Some(("linear", p.team_id())),
         ProviderDispatcher::Github(github) => Some(("github", github.repository_scope())),
         ProviderDispatcher::Gitlab(gitlab) => Some(("gitlab", gitlab.repository_scope())),

@@ -65,6 +65,9 @@ pub(crate) fn execute_project_with_caller(
         Ok(ProviderKind::Gitea) => {
             return super::provider_error(PhasegentError::not_supported("gitea", "project"));
         }
+        Ok(ProviderKind::Jira) => {
+            return super::provider_error(PhasegentError::not_supported("jira", "project"));
+        }
         Ok(ProviderKind::Linear) => {
             return super::provider_error(PhasegentError::not_supported("linear", "project"));
         }

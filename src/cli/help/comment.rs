@@ -43,7 +43,7 @@ pub(crate) fn print_comment_command_help(role: Option<Role>, command: &str) {
     };
     if role.is_none_or(|role| role.allows(capability)) {
         println!(
-            "{text}\n\nLinear uses team issue numbers and lowercase UUID comment IDs. Comment scans are capped at 20 requests of 50 rows and fail rather than truncate. Creation requires the exact body and marker to survive readback.\n\n{}",
+            "{text}\n\nJira Cloud uses issue key suffixes and numeric comment IDs. Scans are limited to 20 pages of 50 comments. Only plain text matches markers; duplicate matches fail. Creation verifies exact ADF text on readback.\n\nLinear uses team issue numbers and lowercase UUID comment IDs. Comment scans are capped at 20 requests of 50 rows and fail rather than truncate. Creation requires the exact body and marker to survive readback.\n\n{}",
             capability.description()
         );
     } else {

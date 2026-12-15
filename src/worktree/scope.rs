@@ -57,6 +57,11 @@ impl WorktreeScope {
                 "invalid Gitea task instance",
             ));
         }
+        if provider == "jira"
+            && crate::providers::jira::scope_root(project).as_deref() != Some(instance)
+        {
+            return Err(WorktreeError::new("argument", "invalid Jira instance"));
+        }
         if provider == "linear" && instance != crate::providers::linear::API {
             return Err(WorktreeError::new("argument", "invalid Linear instance"));
         }
@@ -110,6 +115,9 @@ impl WorktreeScope {
                 "argument",
                 "Forgejo worktree project must be canonical owner/repo",
             ));
+        }
+        if provider == "jira" && crate::providers::jira::scope_root(project).is_none() {
+            return Err(WorktreeError::new("argument", "invalid Jira scope"));
         }
         if provider == "linear" && !crate::providers::linear::uuid(project) {
             return Err(WorktreeError::new("argument", "invalid Linear team UUID"));

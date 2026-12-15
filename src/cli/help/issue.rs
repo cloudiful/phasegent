@@ -121,7 +121,7 @@ pub(crate) fn issue_command_help_entry(command: &str) -> Option<(Capability, &'s
     let entry = match command {
         "get" => (
             Capability::IssueRead,
-            "Usage: issue get <NUMBER> [<NUMBER>...] (at most 20, unique, positive)\n\nOne number returns the legacy single-issue object. Two or more return an {issues, errors} envelope: successes and per-number failures are collected side by side so one missing issue never discards the rest; the exit code is 0 only when every fetch succeeds. Index warming follows single-get policy. Gitea, GitHub and GitLab reads are live-only. Gitea uses --repository owner/repo or a matching origin on the role's trusted instance, including its deployment prefix. Pull requests are rejected. Linear reads live by team issue number (numeric id and number), requires the role’s linearTeamId UUID, ignores Git origin and uses only https://api.linear.app/graphql. Completed and canceled are closed. GitHub uses --repository owner/repo or a github.com HTTPS/SSH origin, rejects pull requests, and connects only to https://api.github.com.",
+            "Usage: issue get <NUMBER> [<NUMBER>...] (at most 20, unique, positive)\n\nOne number returns the legacy single-issue object. Two or more return an {issues, errors} envelope: successes and per-number failures are collected side by side so one missing issue never discards the rest; the exit code is 0 only when every fetch succeeds. Index warming follows single-get policy. Gitea, GitHub and GitLab reads are live-only. Gitea uses --repository owner/repo or a matching origin on the role's trusted instance, including its deployment prefix. Pull requests are rejected. Jira Cloud reads live by issue key suffix (number); id is the native issue ID. Jira reads are live-only. Configure the role’s site and project; Git origin and CLI scope overrides are not used. Rich descriptions are displayed as text. Linear reads live by team issue number (numeric id and number), requires the role’s linearTeamId UUID, ignores Git origin and uses only https://api.linear.app/graphql. Completed and canceled are closed. GitHub uses --repository owner/repo or a github.com HTTPS/SSH origin, rejects pull requests, and connects only to https://api.github.com.",
         ),
 
         "snapshot" => (
@@ -194,6 +194,24 @@ pub(crate) fn issue_command_help_entry(command: &str) -> Option<(Capability, &'s
 /// capturing stdout.
 pub(crate) fn issue_command_help_text(command: &str) -> Option<(Capability, String)> {
     let (capability, entry) = issue_command_help_entry(command)?;
+    let jira = match command {
+        "search" => {
+            "\n\nJira Cloud searches the configured project live with enhanced JQL. --query is a literal phrase (up to 1024 printable characters), not JQL. --all omits the text filter. Open excludes the Done category. Cursor walks are limited to 20 requests of 50 issues."
+        }
+        "create" => {
+            "\n\nJira Cloud requires jiraIssueTypeId for this role. Only non-subtask types with compatible create metadata are supported. Missing mandatory inputs fail before creation."
+        }
+        "update" => {
+            "\n\nJira Cloud replaces plain ADF descriptions only. Rich text is refused. Inspect the issue before retrying an unconfirmed write."
+        }
+        "close" => {
+            "\n\nJira Cloud requires exactly one available screenless Done transition without required inputs, optionally restricted by the role’s jiraDoneStatusId. Already closed issues do not change."
+        }
+        "bind" | "unbind" | "status" | "branches" => {
+            "\n\nJira Cloud uses the issue key suffix within the configured site, optional cloud ID and project key."
+        }
+        _ => "",
+    };
     let linear = match command {
         "search" => {
             "\n\nLinear is live-only: --query uses searchIssues (1–1024 characters), --all uses issues without a query. Team and state filters run on the server. Cursor walks are limited to 20 requests of 50 rows each; narrow the query if the requested page is unreachable. Completed and canceled are closed."
@@ -211,7 +229,7 @@ pub(crate) fn issue_command_help_text(command: &str) -> Option<(Capability, Stri
     };
     Some((
         capability,
-        format!("{entry}{linear}\n\n{}", capability.description()),
+        format!("{entry}{jira}{linear}\n\n{}", capability.description()),
     ))
 }
 

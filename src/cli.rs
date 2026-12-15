@@ -177,6 +177,11 @@ fn execute(invocation: crate::command::Invocation) -> i32 {
                 Ok(provider) => provider,
                 Err(error) => return provider_error(error),
             };
+            if provider == ProviderKind::Jira
+                && let Err(error) = provider_invocation.validate_jira()
+            {
+                return provider_error(error);
+            }
             if provider == ProviderKind::Linear
                 && let Err(error) = provider_invocation.validate_linear()
             {
@@ -307,6 +312,25 @@ fn execute(invocation: crate::command::Invocation) -> i32 {
         // with no resolvable scope fails closed instead of writing.
         // `issue branches N` is the read-only reverse lookup across all
         // scopes in this repository (no provider, no writes).
+        Command::Issue(IssueCommand::StatusBranch)
+            if invocation.provider == Some(ProviderKind::Jira)
+                || invocation.credential_role().is_some_and(|role| {
+                    matches!(
+                        resolve_kind(role, invocation.provider),
+                        Ok(ProviderKind::Jira)
+                    )
+                }) =>
+        {
+            let Some(role) = invocation.credential_role() else {
+                return managed_denial("issue status");
+            };
+            let mut context = provider_invocation;
+            context.provider = Some(ProviderKind::Jira);
+            if let Err(error) = context.validate(role) {
+                return provider_error(error);
+            }
+            branch::execute_branch_context_scoped(Some(role), &context, IssueCommand::StatusBranch)
+        }
         Command::Issue(IssueCommand::Branches { number, page }) => {
             issue_branches::execute_branches_page(number, page)
         }
@@ -565,6 +589,15 @@ pub(crate) fn provider_for(
             }
             let config = crate::providers::gitea::GiteaConfig::resolve(role, api_base, repository)?;
             ProviderDispatcher::gitea(role, config)
+        }
+        ProviderKind::Jira => {
+            crate::providers::jira::validate_options(
+                api_base,
+                repository,
+                project_id,
+                close_status_id,
+            )?;
+            ProviderDispatcher::jira(role, crate::providers::jira::JiraConfig::resolve(role)?)
         }
         ProviderKind::Linear => {
             crate::providers::linear::validate_options(

@@ -64,6 +64,7 @@ pub(crate) fn warm_single_summary(
     if matches!(
         provider,
         ProviderDispatcher::Gitea(_)
+            | ProviderDispatcher::Jira(_)
             | ProviderDispatcher::Linear(_)
             | ProviderDispatcher::Github(_)
             | ProviderDispatcher::Gitlab(_)
@@ -117,6 +118,7 @@ pub(crate) fn warm_search_page(
     if matches!(
         provider,
         ProviderDispatcher::Gitea(_)
+            | ProviderDispatcher::Jira(_)
             | ProviderDispatcher::Linear(_)
             | ProviderDispatcher::Github(_)
             | ProviderDispatcher::Gitlab(_)
@@ -401,6 +403,8 @@ fn fallback_allowed(
     has_scope
         && resolved_kind != ProviderKind::Gitea
         && explicit_kind != Some(ProviderKind::Gitea)
+        && resolved_kind != ProviderKind::Jira
+        && explicit_kind != Some(ProviderKind::Jira)
         && resolved_kind != ProviderKind::Linear
         && explicit_kind != Some(ProviderKind::Linear)
         && resolved_kind != ProviderKind::Github
@@ -411,6 +415,7 @@ fn fallback_allowed(
             matches!(
                 provider,
                 ProviderDispatcher::Gitea(_)
+                    | ProviderDispatcher::Jira(_)
                     | ProviderDispatcher::Linear(_)
                     | ProviderDispatcher::Github(_)
                     | ProviderDispatcher::Gitlab(_)

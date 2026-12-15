@@ -153,6 +153,13 @@ pub(crate) fn canonical_instance(
             )?;
             Ok(config.api_base().to_owned())
         }
+        ProviderKind::Jira => {
+            let root = crate::providers::jira::scope_root(project).ok_or("invalid Jira scope")?;
+            if endpoint != Some(root.as_str()) {
+                return Err("invalid Jira instance".into());
+            }
+            Ok(root)
+        }
         ProviderKind::Linear => {
             if endpoint != Some(crate::providers::linear::API)
                 || !crate::providers::linear::uuid(project)

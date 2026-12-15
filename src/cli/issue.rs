@@ -810,7 +810,9 @@ pub(crate) fn execute_issue_with_caller(
                         let closure = match &routed_task {
                             Some(_) => {
                                 let mut selection = route_context.clone();
-                                if provider_kind != ProviderKind::Linear {
+                                if provider_kind != ProviderKind::Jira
+                                    && provider_kind != ProviderKind::Linear
+                                {
                                     selection.project_id = project_id.clone();
                                 }
                                 crate::cli::issue_closure::CurrentIssueClosure::new_task_aware(

@@ -337,6 +337,10 @@ pub fn save_gitea_auth(
     Ok(())
 }
 
+pub fn jira_role(role: Role) -> Result<super::RoleConfig, String> {
+    Ok(read_model()?.role(role).cloned().unwrap_or_default())
+}
+
 pub fn linear_key(role: Role, team: &str) -> Result<Option<String>, String> {
     let model = read_model()?;
     if model.role(role).and_then(|r| r.linear_team_id.as_deref()) != Some(team) {
