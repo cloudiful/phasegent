@@ -45,7 +45,10 @@ impl TaskKey {
         let kind = provider_raw
             .parse::<ProviderKind>()
             .map_err(|error| format!("invalid task provider: {error}"))?;
-        let project = validate_field(project, "project")?;
+        let mut project = validate_field(project, "project")?;
+        if kind == ProviderKind::Github {
+            project.make_ascii_lowercase();
+        }
         let external_id = validate_external_id(external_id)?;
         if kind == ProviderKind::Local {
             if validate_field(instance, "instance")? != "local" {
@@ -124,6 +127,23 @@ pub(crate) fn canonical_instance(
                 |error| {
                     format!(
                         "invalid Forgejo task instance: {}",
+                        error
+                            .json()
+                            .get("message")
+                            .and_then(|value| value.as_str())
+                            .unwrap_or("invalid endpoint or project")
+                    )
+                },
+            )?;
+            Ok(config.api_base().to_owned())
+        }
+        ProviderKind::Github => {
+            let endpoint = endpoint
+                .ok_or_else(|| "GitHub task identity requires an instance endpoint".to_owned())?;
+            let config = crate::providers::github::GithubConfig::new(endpoint, project).map_err(
+                |error| {
+                    format!(
+                        "invalid GitHub task instance: {}",
                         error
                             .json()
                             .get("message")

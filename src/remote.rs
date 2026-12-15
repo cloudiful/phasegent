@@ -145,6 +145,42 @@ pub(crate) fn gitlab_origin_evidence_at(
     }
 }
 
+pub(crate) fn github_origin_at(path: &std::path::Path) -> Result<String, String> {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(path)
+        .args(["remote", "get-url", "--all", "origin"])
+        .output()
+        .map_err(|_| "cannot inspect GitHub origin")?;
+    if !output.status.success() {
+        return Err("GitHub origin unavailable".into());
+    }
+    let remote = std::str::from_utf8(&output.stdout)
+        .map_err(|_| "invalid GitHub origin")?
+        .trim_end_matches(['\r', '\n']);
+    parse_github_origin(remote)
+}
+
+fn parse_github_origin(remote: &str) -> Result<String, String> {
+    let repo = [
+        "https://github.com/",
+        "ssh://git@github.com/",
+        "git@github.com:",
+    ]
+    .iter()
+    .find_map(|prefix| {
+        remote
+            .get(..prefix.len())
+            .filter(|s| s.eq_ignore_ascii_case(prefix))
+            .map(|_| &remote[prefix.len()..])
+    })
+    .ok_or("expected one github.com HTTPS or SSH origin")?;
+    let repo = repo.strip_suffix(".git").unwrap_or(repo);
+    crate::providers::github::GithubConfig::new(crate::providers::github::API, repo)
+        .map(|config| config.repository().to_owned())
+        .map_err(|_| "invalid GitHub origin repository".into())
+}
+
 fn parse_gitlab_origin(remote: &str) -> Result<GitlabOriginEvidence, String> {
     let (host, path) = if let Some(value) = remote.strip_prefix("git@") {
         let (host, path) = value

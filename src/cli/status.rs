@@ -173,6 +173,11 @@ pub(crate) fn execute_status_with_caller(
                     | ProviderKind::Forgejo
                     | ProviderKind::Gitlab,
                 ) => {}
+                Ok(ProviderKind::Github) => {
+                    return super::provider_error(PhasegentError::not_supported(
+                        "github", "status",
+                    ));
+                }
                 Err(error) => return super::provider_error(error),
             }
             match super::provider_for(
@@ -232,6 +237,9 @@ pub(crate) fn execute_status_with_caller(
             ProviderDispatcher::Local(local) => super::print_result(local.status_next(number)),
             ProviderDispatcher::Forgejo(forgejo) => {
                 super::print_result(forgejo.status_next(number))
+            }
+            ProviderDispatcher::Github(_) => {
+                super::provider_error(PhasegentError::not_supported("github", "status"))
             }
             ProviderDispatcher::Gitlab(gitlab) => super::print_result(gitlab.status_next(number)),
         },
@@ -360,6 +368,9 @@ pub(crate) fn execute_status_with_caller(
                 };
                 print_advance_result(forgejo.transition_status(number, target))
             }
+            ProviderDispatcher::Github(_) => {
+                super::provider_error(PhasegentError::not_supported("github", "status"))
+            }
             ProviderDispatcher::Gitlab(gitlab) => {
                 let effective = if status.is_empty() {
                     match gitlab.status_next(number) {
@@ -464,6 +475,9 @@ pub(crate) fn execute_status_with_caller(
                     Err(error) => return super::provider_error(error),
                 };
                 super::print_result(forgejo.transition_status(number, target))
+            }
+            ProviderDispatcher::Github(_) => {
+                super::provider_error(PhasegentError::not_supported("github", "status"))
             }
             ProviderDispatcher::Gitlab(gitlab) => {
                 let target = match gitlab.select_native_target(&status) {

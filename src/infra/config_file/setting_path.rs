@@ -106,7 +106,7 @@ pub const GLOBAL_SETTINGS: &[GlobalSetting] = &[
         dotted: PROVIDER,
         segments: &["provider"],
         legacy_name: crate::infra::storage_schema::GLOBAL_DEFAULT_PROVIDER,
-        kind: SettingKind::Choice(&["redmine", "local", "forgejo", "gitlab"]),
+        kind: SettingKind::Choice(&["redmine", "local", "forgejo", "gitlab", "github"]),
         redaction: Redaction::Literal,
     },
     GlobalSetting {

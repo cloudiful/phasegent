@@ -77,6 +77,24 @@ pub fn setup_provider(
             "provider": provider
         }));
     }
+    if provider == "github" {
+        if close_status_id.is_some() {
+            return Err("--close-status-id requires the redmine provider".into());
+        }
+        let config = crate::providers::github::GithubConfig::new(
+            api_base.as_deref().unwrap_or(crate::providers::github::API),
+            repository
+                .as_deref()
+                .ok_or("GitHub --repository is required")?,
+        )
+        .map_err(|e| e.to_string())?;
+        let credential = read_credential("GitHub personal access token", read_stdin)?;
+        if credential.trim().is_empty() {
+            return Err("GitHub token cannot be empty".into());
+        }
+        runtime::save_github_auth(role, config.repository(), credential.trim())?;
+        return Ok(serde_json::json!({"configured":true,"role":role.as_str(),"provider":provider}));
+    }
     if provider == crate::infra::storage::PROVIDER_FORGEJO {
         let base = api_base
             .as_deref()

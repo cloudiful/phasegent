@@ -259,6 +259,20 @@ fn execute(invocation: crate::command::Invocation) -> i32 {
         Command::Issue(IssueCommand::Branches { number, page }) => {
             issue_branches::execute_branches_page(number, page)
         }
+        Command::Issue(ref command @ IssueCommand::Bind { ref issue_ids })
+            if invocation
+                .provider
+                .is_some_and(|kind| kind != ProviderKind::Local) =>
+        {
+            if let Some(error) = branch::permission_denial(invocation.caller.role(), command) {
+                return structured_error(error, 3);
+            }
+            branch::bind::execute_bind(
+                invocation.caller.credential_role(),
+                &provider_invocation,
+                issue_ids,
+            )
+        }
         Command::Issue(
             command @ (IssueCommand::Bind { .. }
             | IssueCommand::Unbind { .. }
@@ -490,6 +504,16 @@ pub(crate) fn provider_for(
             let config =
                 crate::providers::forgejo::ForgejoConfig::resolve(role, api_base, repository)?;
             ProviderDispatcher::forgejo(role, config)
+        }
+        ProviderKind::Github => {
+            if project_id.is_some() || close_status_id.is_some() {
+                return Err(PhasegentError::config(
+                    "GitHub does not support --project-id or --close-status-id",
+                ));
+            }
+            let config =
+                crate::providers::github::GithubConfig::resolve(role, api_base, repository)?;
+            ProviderDispatcher::github(role, config)
         }
         ProviderKind::Gitlab => {
             if project_id.is_some() || close_status_id.is_some() {

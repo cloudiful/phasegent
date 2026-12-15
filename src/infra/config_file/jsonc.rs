@@ -115,6 +115,18 @@ impl ConfigDocument {
         self.replace(text, model)
     }
 
+    pub fn set_github_repository(&mut self, role: Role, repository: &str) -> Result<(), String> {
+        let mut model = self.model.clone();
+        model.role_config_mut(role).github_repository = Some(repository.to_owned());
+        let root = parse_root(&self.text)?;
+        set_optional_string_property(
+            &role_entry_object(&root, role),
+            "githubRepository",
+            Some(repository),
+        );
+        self.replace(root.to_string(), model)
+    }
+
     /// Replace the role-scoped Redmine configuration.
     pub fn set_role_redmine_config(
         &mut self,

@@ -40,6 +40,12 @@ pub(crate) fn resolve_planning(
                 "issue planning fields",
             ));
         }
+        ProviderDispatcher::Github(_) => {
+            return Err(PhasegentError::not_supported(
+                "github",
+                "issue planning fields",
+            ));
+        }
         ProviderDispatcher::Gitlab(_) => {
             return Err(PhasegentError::not_supported(
                 "gitlab",
@@ -139,6 +145,16 @@ pub(crate) fn create_issue(
             }
             Ok((provider.create_issue(title, body)?, None))
         }
+        ProviderDispatcher::Github(_) => {
+            reject_explicit_assignee(provider, assignee)?;
+            if needs_provider_specific {
+                return Err(PhasegentError::not_supported(
+                    "github",
+                    "issue tracker or planning fields",
+                ));
+            }
+            Ok((provider.create_issue(title, body)?, None))
+        }
         ProviderDispatcher::Gitlab(_) => {
             reject_explicit_assignee(provider, assignee)?;
             if needs_provider_specific {
@@ -210,6 +226,10 @@ pub(crate) fn update_body(
         ProviderDispatcher::Local(_) => provider.update_body(number, body),
         ProviderDispatcher::Forgejo(_) => Err(PhasegentError::not_supported(
             "forgejo",
+            "issue tracker or planning fields",
+        )),
+        ProviderDispatcher::Github(_) => Err(PhasegentError::not_supported(
+            "github",
             "issue tracker or planning fields",
         )),
         ProviderDispatcher::Gitlab(_) => Err(PhasegentError::not_supported(

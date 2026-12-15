@@ -295,6 +295,20 @@ pub fn credential_summary(role: Role, provider: &str) -> Result<CredentialIdenti
     })
 }
 
+pub fn github_repository(role: Role) -> Result<Option<String>, String> {
+    Ok(read_model()?
+        .role(role)
+        .and_then(|entry| entry.github_repository.clone()))
+}
+
+pub fn save_github_auth(role: Role, repository: &str, credential: &str) -> Result<(), String> {
+    store()?.update(|document| {
+        document.set_github_repository(role, repository)?;
+        document.set_credential(role, "github", credential, Some(now_epoch_seconds()))
+    })?;
+    Ok(())
+}
+
 /// Load the provider-owned Forgejo configuration of a role.
 pub fn load_forgejo_config(role: Role) -> Result<Option<ForgejoStoredConfig>, String> {
     let model = read_model()?;

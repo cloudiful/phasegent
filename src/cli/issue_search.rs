@@ -61,7 +61,10 @@ pub(crate) fn warm_single_summary(
     summary: &IssueSummary,
     operation: &str,
 ) {
-    if matches!(provider, ProviderDispatcher::Gitlab(_)) {
+    if matches!(
+        provider,
+        ProviderDispatcher::Github(_) | ProviderDispatcher::Gitlab(_)
+    ) {
         return;
     }
     let scope = match provider_scope(provider) {
@@ -108,7 +111,10 @@ pub(crate) fn warm_search_page(
     summaries: &[IssueSummary],
     operation: &str,
 ) {
-    if matches!(provider, ProviderDispatcher::Gitlab(_)) {
+    if matches!(
+        provider,
+        ProviderDispatcher::Github(_) | ProviderDispatcher::Gitlab(_)
+    ) {
         return;
     }
     if summaries.is_empty() {
@@ -387,9 +393,16 @@ fn fallback_allowed(
         return false;
     };
     has_scope
+        && resolved_kind != ProviderKind::Github
+        && explicit_kind != Some(ProviderKind::Github)
         && resolved_kind != ProviderKind::Gitlab
         && explicit_kind != Some(ProviderKind::Gitlab)
-        && !provider.is_some_and(|provider| matches!(provider, ProviderDispatcher::Gitlab(_)))
+        && !provider.is_some_and(|provider| {
+            matches!(
+                provider,
+                ProviderDispatcher::Github(_) | ProviderDispatcher::Gitlab(_)
+            )
+        })
 }
 
 #[cfg(test)]
