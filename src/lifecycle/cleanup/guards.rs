@@ -82,6 +82,9 @@ impl CanonicalPaths {
                     "a directory inside a checkout is never removed",
                 );
             }
+            Ok(CheckoutPlacement::LockedRoot) => {
+                return LocalGuard::protected("worktree_locked", "Git worktree is locked");
+            }
             Ok(CheckoutPlacement::LinkedRoot) => {}
             Err(error) => {
                 let code = if error.kind == "identity" {
@@ -99,7 +102,10 @@ impl CanonicalPaths {
             }
         }
         match crate::worktree::is_clean(runner, directory) {
-            Ok(true) => LocalGuard::allowed(),
+            Ok(true) => match crate::worktree::cache::guard_clean_cache(directory) {
+                Ok(()) => LocalGuard::allowed(),
+                Err(reason) => LocalGuard::protected("probe_error", reason),
+            },
             Ok(false) => match crate::worktree::cache::inspect(runner, directory) {
                 Ok(crate::worktree::cache::CacheInspection::CacheOnly(cache)) => {
                     LocalGuard::allowed_cache_only(cache)
@@ -140,6 +146,7 @@ pub(crate) enum CheckoutPlacement {
     MainSubdirectory,
     /// The root of a linked worktree: a removable unit.
     LinkedRoot,
+    LockedRoot,
     /// A directory nested inside a linked worktree: never a removal unit.
     LinkedSubdirectory,
 }
@@ -179,7 +186,18 @@ pub(crate) fn checkout_placement(
     Ok(match (is_root, is_main) {
         (true, true) => CheckoutPlacement::MainRoot,
         (false, true) => CheckoutPlacement::MainSubdirectory,
-        (true, false) => CheckoutPlacement::LinkedRoot,
+        (true, false) => match std::fs::symlink_metadata(Path::new(&git_dir).join("locked")) {
+            Ok(_) => CheckoutPlacement::LockedRoot,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                CheckoutPlacement::LinkedRoot
+            }
+            Err(_) => {
+                return Err(WorktreeError::new(
+                    "git",
+                    "cannot inspect Git worktree lock",
+                ));
+            }
+        },
         (false, false) => CheckoutPlacement::LinkedSubdirectory,
     })
 }

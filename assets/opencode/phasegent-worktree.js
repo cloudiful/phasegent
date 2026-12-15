@@ -545,6 +545,7 @@ function isUsableLifecycleId(value) {
 // own loopback listener; no module-global state is shared across plugin
 // instances.
 function createIdentityBroker(options) {
+  const customRequest = options?.customRequest;
   const now =
     options && typeof options.now === "function" ? options.now : defaultNow;
   const randomToken =
@@ -589,7 +590,7 @@ function createIdentityBroker(options) {
   // one is drawn. Expired entries are pruned first, but a full live map
   // refuses the new credential instead of evicting another live call.
   function mint(role, sessionID, toolCallId) {
-    if (!isNonEmptyString(sessionID)) return null;
+    if (customRequest || !isNonEmptyString(sessionID)) return null;
     // No usable lifecycle handle means no later revocation: fail closed and
     // let the shell stay managed-without-role.
     if (!isUsableLifecycleId(toolCallId)) return null;
@@ -651,6 +652,7 @@ function createIdentityBroker(options) {
         error: "unsupported protocol version",
       });
     }
+    if (customRequest) return JSON.stringify(customRequest(request, line));
     if (request.op !== "identify") {
       return JSON.stringify({ v: BROKER_PROTOCOL_VERSION, ok: false, error: "unsupported operation" });
     }

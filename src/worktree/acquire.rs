@@ -334,6 +334,7 @@ fn acquire_directory_inner(
                 options.cache_base,
                 options.base,
                 &association,
+                Creation::Normal,
             ),
             warnings,
         );
@@ -615,6 +616,45 @@ fn validate_base_ref(
     }
 }
 
+enum Creation {
+    Normal,
+    LockedPi(i64),
+}
+
+pub(crate) fn acquire_pi(
+    runner: &dyn WorktreeRunner,
+    storage: &Storage,
+    identity: &str,
+    repo_path: &Path,
+    scope: &WorktreeScope,
+    session: &str,
+    head: &str,
+) -> Result<AcquireOutcome, WorktreeError> {
+    let issue = scope.external_id();
+    validate_acquire(issue, session, AcquireOptions::default())?;
+    let task = scope
+        .task_id()
+        .ok_or_else(|| WorktreeError::new("state", "missing task"))?;
+    if registry::load_records(storage, Some(identity))?
+        .iter()
+        .any(|record| record.has_session(session) && record.tasks.iter().any(|t| t.task_id == task))
+    {
+        return Err(WorktreeError::new("state", "task already associated"));
+    }
+    acquire_new_worktree(
+        runner,
+        storage,
+        identity,
+        repo_path,
+        issue,
+        session,
+        None,
+        Some(head),
+        &association_for_scope(scope),
+        Creation::LockedPi(task),
+    )
+}
+
 #[allow(clippy::too_many_arguments)]
 fn acquire_new_worktree(
     runner: &dyn WorktreeRunner,
@@ -626,16 +666,26 @@ fn acquire_new_worktree(
     cache_base: Option<&Path>,
     base: Option<&str>,
     association: &NewAssociation,
+    creation: Creation,
 ) -> Result<AcquireOutcome, WorktreeError> {
     if let Some(base_ref) = base {
         validate_base_ref(runner, repo_path, base_ref)?;
     }
-    let (branch, _short) = crate::worktree::generate_branch(issue)?;
+    let branch = match creation {
+        Creation::Normal => crate::worktree::generate_branch(issue)?.0,
+        Creation::LockedPi(task) => {
+            let suffix = crate::worktree::compute_fingerprint(&format!(
+                "{identity}\0{task}\0{issue}\0{session}"
+            ));
+            format!("phasegent/{issue}-{suffix}")
+        }
+    };
     let fingerprint = crate::worktree::compute_fingerprint(identity);
     let slug = crate::worktree::slug_from_branch(&branch)?;
-    let cache_root = match cache_base {
-        Some(base) => crate::worktree::cache_root_in(base, &fingerprint)?,
-        None => crate::worktree::cache_root(&fingerprint)?,
+    let cache_root = match (&creation, cache_base) {
+        (Creation::LockedPi(_), _) => super::pi_path::cache_root(repo_path, identity)?,
+        (Creation::Normal, Some(base)) => crate::worktree::cache_root_in(base, &fingerprint)?,
+        (Creation::Normal, None) => crate::worktree::cache_root(&fingerprint)?,
     };
     let worktree_path = cache_root.join(&slug);
     if worktree_path.exists() {
@@ -644,13 +694,37 @@ fn acquire_new_worktree(
             format!("worktree path already exists: {}", worktree_path.display()),
         ));
     }
-    worktree_add_from(
-        runner,
-        repo_path,
-        &worktree_path,
-        &branch,
-        base.unwrap_or("HEAD"),
-    )?;
+    match creation {
+        Creation::Normal => worktree_add_from(
+            runner,
+            repo_path,
+            &worktree_path,
+            &branch,
+            base.unwrap_or("HEAD"),
+        )?,
+        Creation::LockedPi(_) => {
+            let head = base.ok_or_else(|| WorktreeError::new("state", "missing base"))?;
+            if cache_root.canonicalize().ok().as_ref() != Some(&cache_root)
+                || !matches!(std::fs::symlink_metadata(&worktree_path), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+                || registry::load_records(storage, Some(identity))?
+                    .iter()
+                    .any(|r| r.branch == branch || r.canonical_path() == worktree_path)
+            {
+                return Err(WorktreeError::new(
+                    "state",
+                    "worktree destination unavailable",
+                ));
+            }
+            crate::worktree::git::add_locked_pi(
+                runner,
+                repo_path,
+                &worktree_path,
+                &branch,
+                head,
+                identity,
+            )?;
+        }
+    }
     let checkout = repo_path.to_string_lossy().to_string();
     let worktree_str = worktree_path.to_string_lossy().to_string();
     let canonical = crate::worktree::canonical_or_self(&worktree_path)
@@ -671,6 +745,9 @@ fn acquire_new_worktree(
             associations: std::slice::from_ref(association),
         },
     ) {
+        if matches!(creation, Creation::LockedPi(_)) {
+            return Err(error);
+        }
         if let Err(remove_error) = worktree_remove(runner, repo_path, &worktree_path) {
             crate::cli::report_local_warnings(
                 "worktree acquire",

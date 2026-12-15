@@ -29,6 +29,7 @@ use crate::worktree::WorktreeError;
 use crate::worktree::repo_identity;
 
 pub(crate) mod acquire;
+pub(crate) mod pi;
 mod probe;
 mod prune;
 pub(crate) mod query;

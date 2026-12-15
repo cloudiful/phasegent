@@ -39,6 +39,7 @@ mod naming;
 pub(crate) mod occupancy;
 pub(crate) mod opencode;
 pub(crate) mod operation_lock;
+pub(crate) mod pi_path;
 pub mod probe;
 mod raw_output;
 pub(crate) mod registry;
@@ -56,6 +57,7 @@ pub use acquire::{AcquireOptions, acquire_directory, acquire_directory_with};
 #[allow(unused_imports)]
 pub(crate) use acquire::{
     acquire_directory_scoped, acquire_directory_seeded, acquire_directory_with_foreign_state,
+    acquire_pi,
 };
 #[allow(unused_imports)]
 pub use git::{
@@ -208,6 +210,7 @@ impl Default for ProcessWorktreeRunner {
 
 fn git_output(args: &[&str], workdir: &Path) -> Result<std::process::Output, WorktreeError> {
     let mut command = Command::new("git");
+    crate::host_context::prepare_git(&mut command);
     command.args(args).current_dir(workdir);
     command
         .output()

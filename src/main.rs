@@ -62,7 +62,12 @@ fn check_pi_metadata() -> i32 {
     }
 }
 
+const PI_ISOLATE: &str = "__pi_isolate_v1";
+
 fn main() {
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new(PI_ISOLATE)) {
+        std::process::exit(cli::worktree::pi::run());
+    }
     let args: Vec<String> = std::env::args().skip(1).collect();
     #[cfg(target_os = "linux")]
     if args

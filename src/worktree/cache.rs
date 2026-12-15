@@ -181,7 +181,7 @@ pub(crate) fn clear_cache_only(
 ) -> Result<Option<usize>, String> {
     let Some(expected) = expected else {
         return match super::is_clean(runner, worktree) {
-            Ok(true) => Ok(None),
+            Ok(true) => guard_clean_cache(worktree).map(|_| None),
             Ok(false) => Err("the worktree became dirty after the local guard".to_owned()),
             Err(error) => Err(format!(
                 "cleanliness probe failed: {}",
@@ -215,6 +215,18 @@ pub(crate) fn clear_cache_only(
     }
 }
 
+pub(crate) fn guard_clean_cache(worktree: &Path) -> Result<(), String> {
+    let cache = worktree.join(".cache");
+    match std::fs::symlink_metadata(&cache) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Ok(metadata) if metadata.is_file() => Ok(()),
+        Ok(metadata) if metadata.is_dir() && same_filesystem(worktree, &cache) => {
+            inventory(&cache).map(|_| ())
+        }
+        _ => Err("cannot verify the root .cache before worktree removal".to_owned()),
+    }
+}
+
 fn inventory(cache: &Path) -> Result<CacheInventory, String> {
     let root_metadata = std::fs::symlink_metadata(cache).map_err(|error| {
         format!(
@@ -243,6 +255,9 @@ fn inventory(cache: &Path) -> Result<CacheInventory, String> {
                 return Err(format!(
                     "the worktree .cache exceeds the {MAX_CACHE_ENTRIES}-entry inventory limit"
                 ));
+            }
+            if entry.file_name().eq_ignore_ascii_case(".git") {
+                return Err("the worktree .cache contains nested Git metadata".to_owned());
             }
             let path = entry.path();
             let metadata = std::fs::symlink_metadata(&path).map_err(|error| {

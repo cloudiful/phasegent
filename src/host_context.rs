@@ -230,6 +230,17 @@ fn request_role(
     session: &str,
     host_session: Option<&str>,
 ) -> Result<Role, Denied> {
+    let request = IdentifyRequest {
+        v: PROTOCOL_VERSION,
+        op: "identify",
+        token,
+        session,
+    };
+    let buffer = exchange(endpoint, &request)?;
+    identify_reply(&buffer, session, host_session)
+}
+
+fn exchange(endpoint: &str, request: &impl Serialize) -> Result<Vec<u8>, Denied> {
     let address = loopback_address(endpoint)?;
     let mut stream = TcpStream::connect_timeout(&address, CONNECT_TIMEOUT)
         .map_err(|error| Denied::Unreachable(error.to_string()))?;
@@ -239,14 +250,8 @@ fn request_role(
     stream
         .set_write_timeout(Some(READ_TIMEOUT))
         .map_err(|error| Denied::Unreachable(error.to_string()))?;
-    let request = IdentifyRequest {
-        v: PROTOCOL_VERSION,
-        op: "identify",
-        token,
-        session,
-    };
     let mut payload =
-        serde_json::to_string(&request).map_err(|error| Denied::Unreachable(error.to_string()))?;
+        serde_json::to_string(request).map_err(|error| Denied::Unreachable(error.to_string()))?;
     if payload.len() + 1 > MAX_REQUEST_BYTES {
         return Err(Denied::Unreachable(
             "the request exceeds the size limit".to_owned(),
@@ -279,6 +284,92 @@ fn request_role(
             break;
         }
     }
+    Ok(buffer)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct IsolationReply {
+    v: u32,
+    op: String,
+    ok: bool,
+    role: String,
+    session: String,
+    issue: u64,
+    head: String,
+    cwd: String,
+}
+
+pub(crate) fn authorize_isolation(issue: u64, head: &str, cwd: &str) -> Option<String> {
+    use crate::policy::{HOST_SESSION_ENV, PI_SESSION_ENV, SESSION_ENV};
+    if crate::policy::codex_shell_present()
+        || std::env::var_os(HOST_SESSION_ENV).is_some()
+        || std::env::var_os(crate::policy::ROLE_ENV).is_some()
+    {
+        return None;
+    }
+    let session = std::env::var(PI_SESSION_ENV).ok()?;
+    if std::env::var(SESSION_ENV).ok()? != session {
+        return None;
+    }
+    let endpoint = std::env::var(BROKER_ADDR_ENV).ok()?;
+    let token = std::env::var(BROKER_TOKEN_ENV).ok()?;
+    isolation_request(&endpoint, &token, &session, issue, head, cwd).then_some(session)
+}
+
+fn isolation_request(
+    endpoint: &str,
+    token: &str,
+    session: &str,
+    issue: u64,
+    head: &str,
+    cwd: &str,
+) -> bool {
+    if session.is_empty()
+        || session.len() > crate::worktree::MAX_SESSION_CHARS
+        || session.starts_with("ses_")
+        || !session
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+        || token.len() != 64
+        || !token
+            .bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+    {
+        return false;
+    }
+    let request = serde_json::json!({"v":PROTOCOL_VERSION,"op":"pi_isolate","token":token,"session":session,"issue":issue,"head":head,"cwd":cwd});
+    let Ok(buffer) = exchange(endpoint, &request) else {
+        return false;
+    };
+    let Ok(reply) = serde_json::from_slice::<IsolationReply>(&buffer) else {
+        return false;
+    };
+    reply.v == PROTOCOL_VERSION
+        && reply.op == "pi_isolate"
+        && reply.ok
+        && reply.role == "orchestrator"
+        && reply.session == session
+        && reply.issue == issue
+        && reply.head == head
+        && reply.cwd == cwd
+}
+
+pub(crate) fn prepare_git(command: &mut std::process::Command) {
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new(crate::PI_ISOLATE)) {
+        command
+            .env_remove(BROKER_ADDR_ENV)
+            .env_remove(BROKER_TOKEN_ENV)
+            .env("GIT_NO_LAZY_FETCH", "1")
+            .env("GIT_ALLOW_PROTOCOL", "");
+    }
+}
+
+fn identify_reply(
+    buffer: &[u8],
+    session: &str,
+    host_session: Option<&str>,
+) -> Result<Role, Denied> {
     let line = buffer
         .split(|byte| *byte == b'\n')
         .next()

@@ -1,8 +1,8 @@
 # Pi 1.10.0
 
 The shared skill supplies instructions. The separate Pi extension supplies
-provider reads and local delegation through the Pi SDK. Neither discovery
-nor loading grants a role.
+provider reads, local delegation through the Pi SDK and a manual worktree
+command. Neither discovery nor loading grants a role.
 
 ## Operator setup
 
@@ -30,6 +30,38 @@ bound to the session ID, file and working directory. `/phasegent revoke`,
 reload, session replacement or shutdown ends access. Check status and ask
 the user for fresh consent when needed. Never seek consent in RPC, JSON,
 print, SDK, ephemeral or child sessions, or reuse another host's identity.
+
+## Manual task isolation
+
+Only the user can run `/phasegent isolate <issue>` and approve one creation.
+This is not a tool, a provider read grant or a child role. Use a persisted
+primary Pi TUI at the physical root of a trusted Git checkout on a non-Windows
+host. Use a matching CLI and trusted Git outside the checkout, with no `GIT_*`
+variables or conflicting host identity. The positive issue number must resolve
+to one existing local durable task in this repository. Missing or ambiguous
+ownership stops isolation; the command does not fetch or create an issue.
+
+Use a trusted, absolute cache location outside all checkouts and Git metadata,
+without symlinks. Existing `worktrees` and repository fingerprint directories
+must be owned by the current user with mode `0700`. An existing operation
+lock must be a user-owned, empty, single-link regular file with mode `0600`,
+`0640` or `0644`. Unsafe paths are refused, not repaired. Stop other writers:
+preflight and rechecks cannot prevent external filesystem changes between
+checks and use.
+
+Check the displayed directory, issue and full `HEAD` commit. Approval creates
+a new branch and a locked Git worktree at that commit, excluding uncommitted
+changes. It records the task and session in the local registry. Storage may be
+initialized and Git checkout hooks and filters may run. There is no sync,
+automatic session move, cleanup or delivery. Start Pi manually in the returned
+directory. If the result is uncertain, inspect `git worktree list`, branches
+and registry entries before deciding what to do. Never retry blindly.
+
+Registration does not prove occupancy or vacancy. Keep the worktree locked
+and use matching lock-aware Phasegent versions on **all** cleanup hosts.
+Stop Pi and every other user of that worktree before a human operator runs
+`git worktree unlock <path>`. Neither cancellation nor revocation rolls back
+an operation already granted.
 
 ## Provider reads
 
@@ -116,7 +148,7 @@ concurrent changes in the final rename interval.
 Do not automate delegation, assume a CLI role, write provider data, publish
 records or perform delivery. Local tasks do not implement tracked issue
 workflows. Pi does not register worktree occupancy, move sessions or establish
-safe vacancy. Never infer vacancy from missing data or use this integration
-to acquire, create, move, prune or clean up worktrees. If a capability is
-missing, stop and explain the limitation. Never work around it with shell
-commands.
+safe vacancy. Never infer vacancy from missing data. Apart from the user's
+manual isolation command, do not use this integration to acquire, create,
+move, prune or clean up worktrees. If a capability is missing, stop and
+explain the limitation. Never work around it with shell commands.
