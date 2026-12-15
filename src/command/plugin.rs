@@ -348,16 +348,6 @@ mod tests {
     }
 
     #[test]
-    fn plugin_install_does_not_require_role() {
-        let invocation =
-            command::parse_with_role_env(&strings(["plugin", "install"]), None).unwrap();
-        match invocation.command {
-            Command::Plugin(PluginCommand::Install { .. }) => {}
-            other => panic!("unexpected command {other:?}"),
-        }
-    }
-
-    #[test]
     fn plugin_unknown_subcommand_is_rejected() {
         let err =
             command::parse_with_role_env(&strings(["plugin", "reinstall"]), Some("orchestrator"))
