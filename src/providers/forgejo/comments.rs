@@ -1,4 +1,5 @@
-use super::{ForgejoProvider, model::Comment};
+use super::{ForgejoProvider, ScanBudget, model::Comment};
+use crate::pagination::{PageRequest, Paged};
 use crate::providers::api::{CommentOutput, PhasegentError};
 use reqwest::Method;
 use serde_json::json;
@@ -103,38 +104,122 @@ impl ForgejoProvider {
     }
 
     pub(super) fn issue_comments(&self, issue: u64) -> Result<Vec<CommentOutput>, PhasegentError> {
-        self.load_issue(issue, &self.repository()?)?;
+        Ok(self.scan_comments(issue, None, None)?.items)
+    }
+
+    pub(super) fn comment_page(
+        &self,
+        issue: u64,
+        page: PageRequest,
+    ) -> Result<Paged<CommentOutput>, PhasegentError> {
+        self.scan_comments(issue, Some(page), None)
+    }
+
+    fn scan_comments(
+        &self,
+        issue: u64,
+        requested: Option<PageRequest>,
+        marker: Option<&str>,
+    ) -> Result<Paged<CommentOutput>, PhasegentError> {
+        const OP: &str = "comment list";
+        const LIMIT: usize = 100;
+        let invalid = |message| PhasegentError::pagination(OP, message);
+        let offset = requested.map_or(0, PageRequest::offset);
+        let end = match requested {
+            Some(page) => offset
+                .checked_add(page.limit())
+                .ok_or_else(|| invalid("offset overflow"))?,
+            None => usize::MAX,
+        };
+        let budget = ScanBudget::start();
+        self.load_with_budget(issue, &self.repository_with_budget(budget)?, budget)?;
         let index = issue.to_string();
         let path = ["issues", &index, "comments"];
-        let comments = if self.config.host == super::V1Host::Gitea {
-            let request = self.http.request(Method::GET, &path)?;
-            let (rows, headers, _) = self
-                .http
-                .get_page::<Vec<Comment>>(request, "comment list")?;
-            let metadata = self.page_metadata(&headers, "comment list")?;
-            if metadata.total != Some(rows.len() as u64) || metadata.linked_next == Some(true) {
-                return Err(PhasegentError::pagination(
-                    "comment list",
-                    "Gitea comment list requires an exact total and no next page",
-                ));
-            }
-            rows
-        } else {
-            self.collect::<Comment>(&path, &[], "comment list")?
-        };
+        let mut items = Vec::new();
         let mut ids = std::collections::HashSet::new();
-        comments
-            .into_iter()
-            .map(|comment| {
-                if !ids.insert(comment.id) {
-                    return Err(PhasegentError::pagination(
-                        "comment list",
-                        "duplicate comment id",
-                    ));
+        let mut total_count = None;
+        let mut start = 0usize;
+        let mut page = 1usize;
+        let mut width = None;
+        let mut promised = false;
+        for _ in 0..1000 {
+            let request = self
+                .http
+                .request(Method::GET, &path)?
+                .query(&[("page", page), ("limit", LIMIT)]);
+            let (rows, headers, _) = self.http.get_page::<Vec<Comment>>(request, OP, budget)?;
+            let metadata = self.page_metadata(&headers, OP)?;
+            if let Some(total) = metadata.total {
+                let total = usize::try_from(total).map_err(|_| invalid("total overflow"))?;
+                if total_count.replace(total).is_some_and(|old| old != total) {
+                    return Err(invalid("reported total changed"));
                 }
-                self.comment_output(issue, comment, None, true)
-            })
-            .collect()
+            }
+            let count = rows.len();
+            let next = start
+                .checked_add(count)
+                .ok_or_else(|| invalid("offset overflow"))?;
+            if count > LIMIT
+                && !(page == 1 && total_count == Some(count) && metadata.linked_next != Some(true))
+            {
+                return Err(invalid("server exceeded page limit"));
+            }
+            if total_count.is_some_and(|total| {
+                next > total
+                    || metadata
+                        .linked_next
+                        .is_some_and(|linked| linked != (next < total))
+            }) {
+                return Err(invalid("page disagrees with reported total"));
+            }
+            let more = total_count
+                .map(|total| next < total)
+                .or(metadata.linked_next);
+            if count == 0 && (promised || more == Some(true)) {
+                return Err(invalid("empty comment page before completion"));
+            }
+            if page == 1 && more == Some(true) {
+                width = Some(count);
+            }
+            if width.is_some_and(|w| count > w || (count < w && more == Some(true))) {
+                return Err(invalid("inconsistent comment page width"));
+            }
+            for (i, row) in rows.into_iter().enumerate() {
+                if !ids.insert(row.id) {
+                    return Err(invalid("duplicate comment id"));
+                }
+                let item = self.comment_output(issue, row, None, true)?;
+                if (offset..end).contains(&(start + i))
+                    && marker.is_none_or(|m| item.body.as_deref().is_some_and(|b| b.contains(m)))
+                {
+                    items.push(item);
+                }
+            }
+            budget.remaining(OP)?;
+            let complete = more == Some(false) || count == 0;
+            let past_end = total_count.is_some_and(|n| offset >= n);
+            let has_more = next > end || (next == end && more == Some(true));
+            if complete || has_more || past_end || (marker.is_some() && !items.is_empty()) {
+                return Ok(Paged {
+                    items,
+                    page: requested.map_or(1, PageRequest::page),
+                    limit: requested.map_or(LIMIT, PageRequest::limit),
+                    total_count: total_count.or_else(|| complete.then_some(next)),
+                    has_more,
+                });
+            }
+            start = next;
+            page += 1;
+            if let Some(w) = width
+                && total_count.is_some()
+                && offset / w >= page
+            {
+                page = offset / w + 1;
+                start = (page - 1) * w;
+            }
+            promised = more == Some(true);
+        }
+        Err(invalid("comment page limit exceeded"))
     }
 
     pub(super) fn get_issue_comment(
@@ -180,13 +265,10 @@ impl ForgejoProvider {
             return Err(PhasegentError::config("marker cannot be empty"));
         }
         let mut comment = self
-            .issue_comments(issue)?
+            .scan_comments(issue, None, Some(marker))?
+            .items
             .into_iter()
-            .find(|item| {
-                item.body
-                    .as_deref()
-                    .is_some_and(|body| body.contains(marker))
-            })
+            .next()
             .ok_or_else(|| {
                 PhasegentError::not_found("comment find-marker", "marker was not found")
             })?;

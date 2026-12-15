@@ -58,7 +58,8 @@ impl JiraProvider {
             .checked_add(page.limit())
             .ok_or_else(invalid)?;
         let term = options.effective_query().map(phrase).transpose()?;
-        let project = self.project_id()?;
+        let budget = super::ScanBudget::start();
+        let project = self.project_id(budget)?;
         let mut jql = format!("project = {project}");
         match options.state.as_str() {
             "closed" => jql.push_str(" AND statusCategory = Done"),
@@ -75,7 +76,13 @@ impl JiraProvider {
         let mut cursors = HashSet::new();
         let mut items = Vec::new();
         for _ in 0..MAX_PAGES {
-            let data = self.request(Method::POST, "search/jql", Some(payload.clone()), 200)?;
+            let data = self.request_with_budget(
+                Method::POST,
+                "search/jql",
+                Some(payload.clone()),
+                200,
+                budget,
+            )?;
             let rows = data["issues"].as_array().ok_or_else(invalid)?;
             if rows.len() > SIZE
                 || data
@@ -113,6 +120,7 @@ impl JiraProvider {
                     items.push(item);
                 }
             }
+            budget.remaining("Jira search")?;
             if next.is_none() || ids.len() >= end {
                 return Ok(IssueSummaryPage {
                     items,

@@ -2,7 +2,7 @@ use reqwest::Method;
 use serde_json::json;
 
 use super::{
-    ForgejoProvider,
+    ForgejoProvider, ScanBudget,
     model::{Issue, Repository},
 };
 use crate::policy::Capability;
@@ -79,20 +79,31 @@ impl ForgejoProvider {
         number: u64,
         repo: &Repository,
     ) -> Result<IssueSummary, PhasegentError> {
+        self.load_with_budget(number, repo, ScanBudget::default())
+    }
+
+    pub(super) fn load_with_budget(
+        &self,
+        number: u64,
+        repo: &Repository,
+        budget: ScanBudget,
+    ) -> Result<IssueSummary, PhasegentError> {
         if number == 0 {
             return Err(PhasegentError::config("issue number must be positive"));
         }
         let index = number.to_string();
-        let issue = self.http.get(
+        let (issue, _, _) = self.http.get_page(
             self.http.request(Method::GET, &["issues", &index])?,
             "issue get",
+            budget,
         )?;
         self.summary(issue, repo, Some(number))
     }
 
     fn issue_page(&self, options: &IssueSearchOptions) -> Result<IssueSummaryPage, PhasegentError> {
         options.validate()?;
-        let repo = self.repository()?;
+        let budget = ScanBudget::start();
+        let repo = self.repository_with_budget(budget)?;
         let mut query = vec![
             ("type", "issues".to_owned()),
             ("state", options.state.clone()),
@@ -127,7 +138,9 @@ impl ForgejoProvider {
                 .request(Method::GET, &["issues"])?
                 .query(&query)
                 .query(&[("page", page)]);
-            let (rows, headers, _) = self.http.get_page::<Vec<Issue>>(request, "issue search")?;
+            let (rows, headers, _) =
+                self.http
+                    .get_page::<Vec<Issue>>(request, "issue search", budget)?;
             let metadata = self.page_metadata(&headers, "issue search")?;
             if let Some(total) = metadata.total {
                 let total = usize::try_from(total).map_err(|_| invalid("total overflow"))?;
@@ -321,6 +334,6 @@ impl IssueProvider for ForgejoProvider {
         issue: u64,
         page: crate::pagination::PageRequest,
     ) -> Result<crate::pagination::Paged<crate::providers::api::CommentOutput>, Self::Error> {
-        Ok(crate::pagination::slice(self.issue_comments(issue)?, page))
+        self.comment_page(issue, page)
     }
 }

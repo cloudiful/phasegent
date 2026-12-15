@@ -1,3 +1,4 @@
+use crate::infra::http_client::ScanBudget;
 use crate::providers::api::PhasegentError;
 use crate::providers::redmine::model::{
     RedmineCurrentUserResponse, RedmineErrorResponse, RedmineMembershipCollection, RedmineNewUser,
@@ -23,6 +24,23 @@ pub(crate) struct RedmineHttp {
     api_key: String,
 }
 
+pub(crate) struct RedmineScan<'a> {
+    http: &'a RedmineHttp,
+    budget: ScanBudget,
+}
+
+impl RedmineScan<'_> {
+    pub(crate) fn get<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        query: &[(&str, String)],
+        operation: &str,
+    ) -> Result<T, PhasegentError> {
+        self.http
+            .get_with_budget(path, query, operation, self.budget)
+    }
+}
+
 impl RedmineHttp {
     pub(crate) fn new(api_base: String, api_key: String) -> Result<Self, PhasegentError> {
         let api_key = api_key.trim().to_owned();
@@ -44,10 +62,21 @@ impl RedmineHttp {
         query: &[(&str, String)],
         operation: &str,
     ) -> Result<T, PhasegentError> {
+        self.get_with_budget(path, query, operation, ScanBudget::default())
+    }
+
+    pub(super) fn get_with_budget<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        query: &[(&str, String)],
+        operation: &str,
+        budget: ScanBudget,
+    ) -> Result<T, PhasegentError> {
         // Safe GET: retry on 429/502/503/504 and transport timeouts.
         let (status, text) = self.response_with_retry(
             self.client.get(self.endpoint(path)?).query(query),
             operation,
+            budget,
         )?;
         if !status.is_success() {
             return Err(self.http_error(status, &text, operation));
@@ -68,6 +97,7 @@ impl RedmineHttp {
         let (status, text) = self.response_with_retry(
             self.client.get(self.endpoint(path)?).query(query),
             operation,
+            ScanBudget::default(),
         )?;
         if status == StatusCode::NOT_FOUND {
             return Ok(None);
@@ -306,12 +336,15 @@ impl RedmineHttp {
         }
         let mut offset: usize = 0;
         let mut previous_signature: Option<String> = None;
+        let budget = ScanBudget::start();
         for _ in 0..MAX_PAGES {
             let params = [
                 ("limit", PAGE_SIZE.to_string()),
                 ("offset", offset.to_string()),
             ];
-            let page: RedmineUserCollection = self.get("users.json", &params, "user list")?;
+            let page: RedmineUserCollection =
+                self.get_with_budget("users.json", &params, "user list", budget)?;
+            budget.remaining("user list")?;
             if let Some(found) = page.users.iter().find(|user| user.login == target) {
                 return Ok(Some(found.clone()));
             }
@@ -493,15 +526,20 @@ impl RedmineHttp {
     ) -> Result<Vec<T>, PhasegentError>
     where
         F: FnMut(
-            &Self,
+            &RedmineScan<'_>,
             usize,
         ) -> Result<(Vec<T>, Option<usize>, Option<usize>, String), PhasegentError>,
     {
         let mut items = Vec::new();
         let mut offset = 0;
         let mut previous_signature = None;
+        let scan = RedmineScan {
+            http: self,
+            budget: ScanBudget::start(),
+        };
         for _ in 0..MAX_PAGES {
-            let (page_items, total_count, limit, signature) = fetch(self, offset)?;
+            let (page_items, total_count, limit, signature) = fetch(&scan, offset)?;
+            scan.budget.remaining(operation)?;
             if previous_signature.as_deref() == Some(signature.as_str()) && !page_items.is_empty() {
                 return Err(PhasegentError::pagination(
                     operation,
@@ -605,13 +643,15 @@ impl RedmineHttp {
         &self,
         request: RequestBuilder,
         operation: &str,
+        budget: ScanBudget,
     ) -> Result<(StatusCode, String), PhasegentError> {
-        let (status, _headers, text) = crate::infra::http_client::fetch_with_retry(
+        let (status, _headers, text) = crate::infra::http_client::fetch_with_budget(
             request
                 .header(ACCEPT, "application/json")
                 .header("X-Redmine-API-Key", self.api_key.as_str()),
             operation,
             |message| self.redact(message),
+            budget,
         )?;
         Ok((status, text))
     }

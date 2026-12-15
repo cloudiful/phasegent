@@ -9,8 +9,9 @@ use crate::providers::redmine::model::{
 
 impl RedmineProvider {
     pub fn get_issue(&self, number: u64) -> Result<IssueSummary, PhasegentError> {
-        let issue = self.issue_with_journals(number, "issue get")?;
-        Ok(self.issue_summary(issue))
+        let response: RedmineIssueResponse =
+            self.http.get(&self.issue_path(number), &[], "issue get")?;
+        Ok(self.issue_summary(response.issue))
     }
 
     pub fn search_issues(

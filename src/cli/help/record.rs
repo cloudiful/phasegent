@@ -58,7 +58,7 @@ pub(crate) fn print_record_command_help(role: Option<Role>, command: &str) {
         _ => return,
     };
     println!(
-        "{text}\n\nJira Cloud uses issue key suffixes and numeric comment IDs. Record scans are limited to 20 pages of 50 comments. A rich-text record header is not trusted. Inspect unconfirmed writes before retrying.\n\nLinear uses team issue numbers and lowercase UUID record IDs. Scans are limited to 20 requests of 50 comments each. Creation fails if Markdown changes the stored header or body; inspect the stored comment before retrying."
+        "{text}\n\nOn Forgejo, Gitea, GitLab, Jira and Linear, each full comment scan has a cumulative 30-second budget. An incomplete scan fails; preflight and confirmation are separate scans.\n\nJira Cloud uses issue key suffixes and numeric comment IDs. Record scans are limited to 50 pages of up to 100 comments. A rich-text record header is not trusted. Inspect unconfirmed writes before retrying.\n\nLinear uses team issue numbers and lowercase UUID record IDs. Scans are limited to 20 pages of up to 100 comments. Creation fails if Markdown changes the stored header or body; inspect the stored comment before retrying."
     );
 }
 

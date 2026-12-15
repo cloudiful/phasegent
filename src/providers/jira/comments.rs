@@ -102,13 +102,15 @@ impl JiraProvider {
         issue: u64,
         page: Option<crate::pagination::PageRequest>,
     ) -> Result<(Vec<Comment>, usize), PhasegentError> {
-        let parent = self.get_issue(issue)?;
+        let budget = super::ScanBudget::start();
+        let parent = self.current_with_budget(issue, budget)?.summary;
         let mut ids = HashSet::new();
         let mut rows = Vec::new();
         let count = self.offsets(
             &format!("issue/{}/comment", parent.id),
             "comments",
             page,
+            budget,
             |node| {
                 let comment = self.comment(&parent, node)?;
                 if !ids.insert(comment.output.id.numeric()?) {

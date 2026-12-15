@@ -69,6 +69,35 @@ fn parse_retry_after(headers: &HeaderMap) -> Option<Duration> {
         .map(|secs| Duration::from_secs(secs.min(MAX_RETRY_AFTER_SECS)))
 }
 
+#[derive(Clone, Copy, Default)]
+pub(crate) struct ScanBudget(Option<std::time::Instant>);
+
+impl ScanBudget {
+    pub(crate) fn start() -> Self {
+        Self(Some(std::time::Instant::now()))
+    }
+
+    pub(crate) fn remaining(self, operation: &str) -> Result<Duration, PhasegentError> {
+        let elapsed = self.0.map_or(Duration::ZERO, |start| start.elapsed());
+        REQUEST_TIMEOUT
+            .checked_sub(elapsed)
+            .filter(|d| !d.is_zero())
+            .ok_or_else(|| Self::exhausted(operation))
+    }
+
+    fn exhausted(operation: &str) -> PhasegentError {
+        PhasegentError::request(operation, "scan time budget exhausted".to_owned())
+    }
+
+    fn wait(self, operation: &str, delay: Duration) -> Result<(), PhasegentError> {
+        if delay >= self.remaining(operation)? {
+            return Err(Self::exhausted(operation));
+        }
+        std::thread::sleep(delay);
+        Ok(())
+    }
+}
+
 /// Execute a safe GET read with bounded retries. Handles transient transport
 /// timeouts/connect failures and retryable HTTP 429/502/503/504, with capped
 /// exponential backoff and capped numeric `Retry-After`. Uses `try_clone` to
@@ -80,16 +109,38 @@ pub fn fetch_with_retry(
     operation: &str,
     redact: impl Fn(&str) -> String,
 ) -> Result<(StatusCode, HeaderMap, String), PhasegentError> {
+    fetch_with_budget(request, operation, redact, ScanBudget::default())
+}
+
+pub(crate) fn fetch_with_budget(
+    request: RequestBuilder,
+    operation: &str,
+    redact: impl Fn(&str) -> String,
+    budget: ScanBudget,
+) -> Result<(StatusCode, HeaderMap, String), PhasegentError> {
+    let send = |builder: RequestBuilder| {
+        let builder = if budget.0.is_some() {
+            builder.timeout(budget.remaining(operation)?)
+        } else {
+            builder
+        };
+        let result = builder.send();
+        budget.remaining(operation)?;
+        Ok::<_, PhasegentError>(result)
+    };
+    let read = |response: reqwest::blocking::Response| {
+        let result = response.text();
+        budget.remaining(operation)?;
+        Ok::<_, PhasegentError>(result)
+    };
     // If the builder cannot be cloned it is not replayable (e.g., streaming
     // body). Fail fast with a single attempt and no retry.
     if request.try_clone().is_none() {
-        let response = request
-            .send()
+        let response = send(request)?
             .map_err(|error| PhasegentError::request(operation, redact(&error.to_string())))?;
         let status = response.status();
         let headers = response.headers().clone();
-        let text = response
-            .text()
+        let text = read(response)?
             .map_err(|error| PhasegentError::request(operation, redact(&error.to_string())))?;
         return Ok((status, headers, text));
     }
@@ -98,9 +149,9 @@ pub fn fetch_with_retry(
         let builder = request
             .try_clone()
             .expect("cloneable request must remain cloneable");
-        match builder.send() {
+        match send(builder)? {
             Err(error) if is_retryable_error(&error) && attempt + 1 < MAX_ATTEMPTS => {
-                std::thread::sleep(retry_delay(attempt, None));
+                budget.wait(operation, retry_delay(attempt, None))?;
                 continue;
             }
             Err(error) => {
@@ -114,14 +165,14 @@ pub fn fetch_with_retry(
                 let headers = response.headers().clone();
                 if is_retryable_status(status) && attempt + 1 < MAX_ATTEMPTS {
                     let retry_after = parse_retry_after(&headers);
-                    std::thread::sleep(retry_delay(attempt, retry_after));
+                    budget.wait(operation, retry_delay(attempt, retry_after))?;
                     continue;
                 }
                 // For non-retryable status or the final attempt, read the body.
                 // A timeout during body reading for a safe GET is also retryable.
-                match response.text() {
+                match read(response)? {
                     Err(error) if is_retryable_error(&error) && attempt + 1 < MAX_ATTEMPTS => {
-                        std::thread::sleep(retry_delay(attempt, None));
+                        budget.wait(operation, retry_delay(attempt, None))?;
                         continue;
                     }
                     Err(error) => {

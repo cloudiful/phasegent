@@ -1,4 +1,4 @@
-use crate::infra::http_client::{CONNECT_TIMEOUT, REQUEST_TIMEOUT, fetch_with_retry};
+use crate::infra::http_client::{CONNECT_TIMEOUT, REQUEST_TIMEOUT, ScanBudget, fetch_with_budget};
 use crate::providers::api::PhasegentError;
 use reqwest::blocking::{Client, RequestBuilder};
 use reqwest::header::{HeaderMap, HeaderValue};
@@ -63,16 +63,22 @@ impl GitlabHttp {
         request: RequestBuilder,
         operation: &str,
     ) -> Result<T, PhasegentError> {
-        self.get_page(request, operation).map(|(value, _, _)| value)
+        self.get_page(request, operation, ScanBudget::default())
+            .map(|(value, _, _)| value)
     }
 
     pub fn get_page<T: DeserializeOwned>(
         &self,
         request: RequestBuilder,
         operation: &str,
+        budget: ScanBudget,
     ) -> Result<(T, HeaderMap, String), PhasegentError> {
-        let (status, headers, text) =
-            fetch_with_retry(request, operation, |_| "GitLab request failed".to_owned())?;
+        let (status, headers, text) = fetch_with_budget(
+            request,
+            operation,
+            |_| "GitLab request failed".to_owned(),
+            budget,
+        )?;
         Ok((Self::decode(status, &text, operation)?, headers, text))
     }
 

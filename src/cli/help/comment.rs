@@ -30,7 +30,7 @@ pub(crate) fn print_comment_command_help(role: Option<Role>, command: &str) {
         ),
         "list" => (
             Capability::CommentRead,
-            "Usage: comment list <ISSUE> [--page N] [--limit N]\n\nReturns `{items,page,limit,total_count,has_more,issue}` with 50 full comment bodies in provider order by default (page 1, limit 50); --page is positive and 1-based, and --limit is 1..100. total_count is exact. Local uses native database pages. Redmine pagination is output-only: all journals are fetched before slicing, with no network savings. Use successive pages for the complete note collection; prefer this command over raw provider calls. See docs/cli-pagination.md.",
+            "Usage: comment list <ISSUE> [--page N] [--limit N]\n\nReturns `{items,page,limit,total_count,has_more,issue}` with 50 full comment bodies in provider order by default (page 1, limit 50); --page is positive and 1-based, and --limit is 1..100. total_count is exact when known and null otherwise; use has_more to continue. Local uses native database pages. GitLab requests the selected notes page. Forgejo and Gitea may return the entire collection in one response. Linear follows cursors to the requested window; Jira uses an offset. Redmine pagination is output-only: all journals are fetched before slicing, with no network savings. Use successive pages for the complete note collection; prefer this command over raw provider calls. See docs/cli-pagination.md.",
         ),
         "find-marker" => (
             Capability::CommentFindMarker,
@@ -43,7 +43,7 @@ pub(crate) fn print_comment_command_help(role: Option<Role>, command: &str) {
     };
     if role.is_none_or(|role| role.allows(capability)) {
         println!(
-            "{text}\n\nJira Cloud uses issue key suffixes and numeric comment IDs. Scans are limited to 20 pages of 50 comments. Only plain text matches markers; duplicate matches fail. Creation verifies exact ADF text on readback.\n\nLinear uses team issue numbers and lowercase UUID comment IDs. Comment scans are capped at 20 requests of 50 rows and fail rather than truncate. Creation requires the exact body and marker to survive readback.\n\n{}",
+            "{text}\n\nForgejo, Gitea, GitLab, Jira and Linear share a 30-second budget across requests within each comment scan. Exhaustion fails the scan rather than returning partial results.\n\nJira Cloud uses issue key suffixes and numeric comment IDs. Scans are limited to 50 pages of up to 100 comments. Only plain text matches markers; duplicate matches fail. Creation verifies exact ADF text on readback.\n\nLinear uses team issue numbers and lowercase UUID comment IDs. Comment scans are capped at 20 pages of up to 100 comments. Marker lookup stops after the first matching page. Creation requires the exact body and marker to survive readback.\n\n{}",
             capability.description()
         );
     } else {

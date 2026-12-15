@@ -2,7 +2,7 @@ use reqwest::Method;
 use serde_json::json;
 
 use super::{
-    GitlabProvider,
+    GitlabProvider, ScanBudget,
     model::{Issue, Project},
     status::{CLOSED, native_state_name},
 };
@@ -12,6 +12,12 @@ use crate::providers::api::{
     IssueSummaryPage, PhasegentError,
 };
 use crate::providers::{IssueProvider, ProviderCapabilities};
+
+pub(super) struct PageMetadata {
+    pub total: Option<usize>,
+    pub pages: Option<usize>,
+    pub more: Option<bool>,
+}
 
 impl GitlabProvider {
     pub(super) fn summary(
@@ -44,23 +50,98 @@ impl GitlabProvider {
         iid: u64,
         project: &Project,
     ) -> Result<IssueSummary, PhasegentError> {
+        self.load_with_budget(iid, project, ScanBudget::default())
+    }
+
+    pub(super) fn load_with_budget(
+        &self,
+        iid: u64,
+        project: &Project,
+        budget: ScanBudget,
+    ) -> Result<IssueSummary, PhasegentError> {
         if iid == 0 {
             return Err(PhasegentError::config("issue number must be positive"));
         }
         let index = iid.to_string();
-        let issue: Issue = self.http.get(
+        let (issue, _, _) = self.http.get_page(
             self.http.request(
                 Method::GET,
                 &["projects", self.config.repository(), "issues", &index],
             )?,
             "issue get",
+            budget,
         )?;
         self.summary(issue, project, Some(iid))
     }
 
+    pub(super) fn page_metadata(
+        headers: &reqwest::header::HeaderMap,
+        page: usize,
+        limit: usize,
+        count: usize,
+        operation: &str,
+    ) -> Result<PageMetadata, PhasegentError> {
+        let invalid = |message| PhasegentError::pagination(operation, message);
+        let end = page
+            .checked_mul(limit)
+            .ok_or_else(|| invalid("offset overflow"))?;
+        let number = |name: &str| {
+            let mut result = None;
+            for value in headers.get_all(name) {
+                let parsed = value
+                    .to_str()
+                    .ok()
+                    .and_then(|v| v.trim().parse::<usize>().ok())
+                    .ok_or_else(|| invalid("invalid numeric pagination header"))?;
+                if result.replace(parsed).is_some_and(|old| old != parsed) {
+                    return Err(invalid("conflicting pagination headers"));
+                }
+            }
+            Ok(result)
+        };
+        if number("x-page")?.is_some_and(|n| n != page)
+            || number("x-per-page")?.is_some_and(|n| n != limit)
+            || count > limit
+        {
+            return Err(invalid("unexpected GitLab page or page size"));
+        }
+        let total = number("x-total")?;
+        if total.is_some_and(|n| n.saturating_sub(end - limit).min(limit) != count) {
+            return Err(invalid("page disagrees with reported total"));
+        }
+        let mut more = total.map(|n| end < n);
+        let pages = number("x-total-pages")?;
+        if let Some(pages) = pages {
+            if total.is_some_and(|n| n.div_ceil(limit) != pages)
+                || (pages >= page && count == 0)
+                || (pages < page && count != 0)
+            {
+                return Err(invalid("inconsistent page count"));
+            }
+            more = Some(page < pages);
+        }
+        let next =
+            super::parse_next_page(headers, page as u64, u64::MAX, operation)?.map(|n| n.is_some());
+        let linked = crate::providers::forgejo::parse_link_next(headers, operation)
+            .map_err(|_| invalid("invalid Link header"))?;
+        for hint in [next, linked].into_iter().flatten() {
+            if more.replace(hint).is_some_and(|expected| expected != hint) {
+                return Err(invalid("conflicting pagination metadata"));
+            }
+        }
+        if count < limit {
+            if more == Some(true) {
+                return Err(invalid("short page advertises more results"));
+            }
+            more = Some(false);
+        }
+        Ok(PageMetadata { total, pages, more })
+    }
+
     fn issue_page(&self, options: &IssueSearchOptions) -> Result<IssueSummaryPage, PhasegentError> {
         options.validate()?;
-        let project = self.project()?;
+        let budget = ScanBudget::start();
+        let project = self.project_with_budget(budget)?;
         let state = match options.state.as_str() {
             "open" => "opened",
             "closed" => "closed",
@@ -76,10 +157,10 @@ impl GitlabProvider {
             query.push(("search", value.to_owned()));
         }
         let invalid = |message| PhasegentError::pagination("issue search", message);
-        query.push(("per_page", options.limit.to_string()));
+        let limit = options.limit;
+        query.push(("per_page", limit.to_string()));
         let fetch = |page: usize| {
-            let end = page
-                .checked_mul(options.limit)
+            page.checked_mul(limit)
                 .ok_or_else(|| invalid("offset overflow"))?;
             let request = self
                 .http
@@ -89,58 +170,11 @@ impl GitlabProvider {
                 )?
                 .query(&query)
                 .query(&[("page", page)]);
-            let (rows, headers, _) = self.http.get_page::<Vec<Issue>>(request, "issue search")?;
-            let number = |name: &str| {
-                let mut result = None;
-                for value in headers.get_all(name) {
-                    let parsed = value
-                        .to_str()
-                        .ok()
-                        .and_then(|v| v.trim().parse::<usize>().ok())
-                        .ok_or_else(|| invalid("invalid numeric pagination header"))?;
-                    if result.replace(parsed).is_some_and(|old| old != parsed) {
-                        return Err(invalid("conflicting pagination headers"));
-                    }
-                }
-                Ok(result)
-            };
-            if number("x-page")?.is_some_and(|n| n != page)
-                || number("x-per-page")?.is_some_and(|n| n != options.limit)
-                || rows.len() > options.limit
-            {
-                return Err(invalid("unexpected GitLab page or page size"));
-            }
-            let total = number("x-total")?;
-            if total.is_some_and(|n| {
-                n.saturating_sub(end - options.limit).min(options.limit) != rows.len()
-            }) {
-                return Err(invalid("page disagrees with reported total"));
-            }
-            let mut more = total.map(|n| end < n);
-            if let Some(pages) = number("x-total-pages")? {
-                if total.is_some_and(|n| n.div_ceil(options.limit) != pages)
-                    || (pages >= page && rows.is_empty())
-                    || (pages < page && !rows.is_empty())
-                {
-                    return Err(invalid("inconsistent page count"));
-                }
-                more = Some(page < pages);
-            }
-            let next = super::parse_next_page(&headers, page as u64, u64::MAX, "issue search")?
-                .map(|n| n.is_some());
-            let linked = crate::providers::forgejo::parse_link_next(&headers, "issue search")
-                .map_err(|_| invalid("invalid Link header"))?;
-            for hint in [next, linked].into_iter().flatten() {
-                if more.replace(hint).is_some_and(|expected| expected != hint) {
-                    return Err(invalid("conflicting pagination metadata"));
-                }
-            }
-            if rows.len() < options.limit {
-                if more == Some(true) {
-                    return Err(invalid("short page advertises more results"));
-                }
-                more = Some(false);
-            }
+            let (rows, headers, _) =
+                self.http
+                    .get_page::<Vec<Issue>>(request, "issue search", budget)?;
+            let PageMetadata { total, more, .. } =
+                Self::page_metadata(&headers, page, limit, rows.len(), "issue search")?;
             Ok((rows, total, more))
         };
         let (issues, total_count, more) = fetch(options.page)?;
@@ -170,7 +204,7 @@ impl GitlabProvider {
             has_more,
             items,
             page: options.page,
-            limit: options.limit,
+            limit,
             total_count,
         })
     }
@@ -281,6 +315,6 @@ impl IssueProvider for GitlabProvider {
         issue: u64,
         page: crate::pagination::PageRequest,
     ) -> Result<crate::pagination::Paged<crate::providers::api::CommentOutput>, Self::Error> {
-        Ok(crate::pagination::slice(self.issue_comments(issue)?, page))
+        self.comment_page(issue, page)
     }
 }

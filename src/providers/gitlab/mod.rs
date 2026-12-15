@@ -13,6 +13,7 @@ mod contract_tests;
 use std::cell::RefCell;
 use std::collections::HashSet;
 
+use crate::infra::http_client::ScanBudget;
 use crate::policy::Role;
 use crate::providers::api::PhasegentError;
 pub use config::GitlabConfig;
@@ -63,13 +64,18 @@ impl GitlabProvider {
     }
 
     pub(super) fn project(&self) -> Result<Project, PhasegentError> {
+        self.project_with_budget(ScanBudget::default())
+    }
+
+    fn project_with_budget(&self, budget: ScanBudget) -> Result<Project, PhasegentError> {
         if let Some(project) = self.project.borrow().as_ref() {
             return Ok(project.clone());
         }
-        let project: Project = self.http.get(
+        let (project, _, _) = self.http.get_page(
             self.http
                 .request(Method::GET, &["projects", self.config.repository()])?,
             "project get",
+            budget,
         )?;
         self.validate_project(&project)?;
         *self.project.borrow_mut() = Some(project.clone());
@@ -105,6 +111,7 @@ impl GitlabProvider {
             ));
         }
 
+        let budget = ScanBudget::start();
         let mut result: Vec<T> = Vec::new();
         let mut observed_pages: HashSet<String> = HashSet::new();
         let mut page = 1_u64;
@@ -119,7 +126,8 @@ impl GitlabProvider {
             args.push(("page", page.to_string()));
             args.push(("per_page", PER_PAGE.to_string()));
             let request = self.http.request(Method::GET, segments)?.query(&args);
-            let (mut items, headers, raw) = self.http.get_page::<Vec<T>>(request, operation)?;
+            let (mut items, headers, raw) =
+                self.http.get_page::<Vec<T>>(request, operation, budget)?;
             if items.len() > PER_PAGE {
                 return Err(PhasegentError::pagination(
                     operation,

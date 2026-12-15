@@ -9,10 +9,16 @@ pub(super) struct Current {
 }
 
 impl JiraProvider {
-    fn create_metadata(&self, project: u64, kind: u64, body: &str) -> Result<(), PhasegentError> {
+    fn create_metadata(
+        &self,
+        project: u64,
+        kind: u64,
+        body: &str,
+        budget: super::ScanBudget,
+    ) -> Result<(), PhasegentError> {
         let path = format!("issue/createmeta/{project}/issuetypes");
         let mut types = HashSet::new();
-        self.offsets(&path, "issueTypes", None, |row| {
+        self.offsets(&path, "issueTypes", None, budget, |row| {
             let id = numeric(&row["id"])?;
             if !types.insert(id) {
                 return Err(invalid());
@@ -30,7 +36,7 @@ impl JiraProvider {
             ));
         }
         let mut fields = HashSet::new();
-        self.offsets(&format!("{path}/{kind}"), "fields", None, |row| {
+        self.offsets(&format!("{path}/{kind}"), "fields", None, budget, |row| {
             let name = row["fieldId"]
                 .as_str()
                 .filter(|s| !s.is_empty())
@@ -69,7 +75,12 @@ impl JiraProvider {
         Ok(())
     }
     fn readback(&self, project: u64, number: u64, id: u64) -> Result<Current, PhasegentError> {
-        let stored = self.read_issue(&id.to_string(), number, project)?;
+        let stored = self.read_issue(
+            &id.to_string(),
+            number,
+            project,
+            super::ScanBudget::default(),
+        )?;
         if stored.summary.id != id {
             return Err(invalid());
         }
@@ -83,8 +94,9 @@ impl JiraProvider {
             .config
             .issue_type
             .ok_or_else(|| PhasegentError::config("Jira creation requires jiraIssueTypeId"))?;
-        let project = self.project_id()?;
-        self.create_metadata(project, kind, body)?;
+        let budget = super::ScanBudget::start();
+        let project = self.project_id(budget)?;
+        self.create_metadata(project, kind, body, budget)?;
         let mut fields = json!({"project":{"id":project.to_string()},"issuetype":{"id":kind.to_string()},"summary":title});
         if !body.is_empty() {
             fields["description"] = adf::encode(body);

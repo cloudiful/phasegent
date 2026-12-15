@@ -11,10 +11,14 @@ pub(super) struct Pages {
 }
 
 impl Pages {
-    pub fn nodes<'a>(&mut self, connection: &'a Value) -> Result<&'a [Value], PhasegentError> {
+    pub fn nodes<'a>(
+        &mut self,
+        connection: &'a Value,
+        first: usize,
+    ) -> Result<&'a [Value], PhasegentError> {
         let nodes = connection["nodes"].as_array().ok_or_else(invalid)?;
         let info = &connection["pageInfo"];
-        if nodes.len() > 50 {
+        if nodes.len() > first || (self.after.is_some() && nodes.is_empty()) {
             return Err(invalid());
         }
         self.count += 1;

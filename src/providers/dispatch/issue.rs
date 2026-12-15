@@ -258,10 +258,7 @@ impl IssueProvider for ProviderDispatcher {
             Self::Gitea(provider) => provider.issues().list_comments_page(issue, page),
             Self::Forgejo(provider) => provider.list_comments_page(issue, page),
             Self::Jira(provider) => provider.list_comments_page(issue, page),
-            Self::Linear(provider) => Ok(crate::pagination::slice(
-                provider.list_comments(issue)?,
-                page,
-            )),
+            Self::Linear(provider) => provider.list_comments_page(issue, page),
             Self::Github(provider) => provider.list_comments_page(issue, page),
             Self::Gitlab(provider) => provider.list_comments_page(issue, page),
         }

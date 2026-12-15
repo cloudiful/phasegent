@@ -3,6 +3,8 @@ use crate::pagination::PageRequest;
 
 pub(super) const SIZE: usize = 50;
 pub(super) const MAX_PAGES: usize = 20;
+const COMMENT_SIZE: usize = 100;
+const COMMENT_PAGES: usize = 50;
 
 impl JiraProvider {
     pub(super) fn offsets(
@@ -10,14 +12,23 @@ impl JiraProvider {
         path: &str,
         field: &str,
         request: Option<PageRequest>,
+        budget: super::ScanBudget,
         mut visit: impl FnMut(&Value) -> Result<(), PhasegentError>,
     ) -> Result<usize, PhasegentError> {
         let mut start = request.map_or(0, PageRequest::offset);
         let end = request.map_or(usize::MAX, |p| start.saturating_add(p.limit()));
         let mut total = None;
-        for _ in 0..MAX_PAGES {
-            let limit = SIZE.min(end - start);
-            let page = self.get(&format!("{path}?startAt={start}&maxResults={limit}"))?;
+        let (size, pages) = if field == "comments" {
+            (COMMENT_SIZE, COMMENT_PAGES)
+        } else {
+            (SIZE, MAX_PAGES)
+        };
+        for _ in 0..pages {
+            let limit = size.min(end - start);
+            let page = self.get_with_budget(
+                &format!("{path}?startAt={start}&maxResults={limit}"),
+                budget,
+            )?;
             let count = page["total"]
                 .as_u64()
                 .and_then(|n| usize::try_from(n).ok())
@@ -49,6 +60,7 @@ impl JiraProvider {
             for row in rows {
                 visit(row)?;
             }
+            budget.remaining("Jira scan")?;
             start += rows.len();
             if start >= count || start == end {
                 return Ok(count);
@@ -56,7 +68,7 @@ impl JiraProvider {
         }
         Err(PhasegentError::pagination(
             "Jira scan",
-            "Jira scan exceeded 20 pages",
+            &format!("Jira scan exceeded {pages} pages"),
         ))
     }
 }

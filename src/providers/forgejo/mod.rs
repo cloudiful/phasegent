@@ -10,6 +10,7 @@ mod status;
 use std::cell::RefCell;
 use std::collections::HashSet;
 
+use crate::infra::http_client::ScanBudget;
 use crate::policy::Role;
 use crate::providers::api::PhasegentError;
 pub use config::ForgejoConfig;
@@ -60,12 +61,18 @@ impl ForgejoProvider {
     }
 
     fn repository(&self) -> Result<Repository, PhasegentError> {
+        self.repository_with_budget(ScanBudget::default())
+    }
+
+    fn repository_with_budget(&self, budget: ScanBudget) -> Result<Repository, PhasegentError> {
         if let Some(repo) = self.repository.borrow().as_ref() {
             return Ok(repo.clone());
         }
-        let repo: Repository = self
-            .http
-            .get(self.http.request(Method::GET, &[])?, "repository get")?;
+        let (repo, _, _) = self.http.get_page(
+            self.http.request(Method::GET, &[])?,
+            "repository get",
+            budget,
+        )?;
         self.validate_repository(&repo)?;
         *self.repository.borrow_mut() = Some(repo.clone());
         Ok(repo)
@@ -126,18 +133,16 @@ impl ForgejoProvider {
         let mut observed_pages: HashSet<String> = HashSet::new();
         let mut expected_total: Option<u64> = None;
         let mut expected_more = false;
+        let budget = ScanBudget::start();
         for page in 1..=1000 {
             let mut args = query.to_vec();
             args.push(("page", page.to_string()));
             args.push(("limit", "100".to_owned()));
             let request = self.http.request(Method::GET, segments)?.query(&args);
-            let (mut items, headers, raw) = self.http.get_page::<Vec<T>>(request, operation)?;
+            let (mut items, headers, raw) =
+                self.http.get_page::<Vec<T>>(request, operation, budget)?;
             let metadata = self.page_metadata(&headers, operation)?;
-            let complete_comment_list = page == 1
-                && matches!(segments, ["issues", _, "comments"])
-                && metadata.total == Some(items.len() as u64)
-                && metadata.linked_next != Some(true);
-            if items.len() > 100 && !complete_comment_list {
+            if items.len() > 100 {
                 return Err(PhasegentError::pagination(
                     operation,
                     "server exceeded page limit",
