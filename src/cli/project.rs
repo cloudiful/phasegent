@@ -62,6 +62,9 @@ pub(crate) fn execute_project_with_caller(
             | ProviderKind::Forgejo
             | ProviderKind::Gitlab,
         ) => {}
+        Ok(ProviderKind::Gitea) => {
+            return super::provider_error(PhasegentError::not_supported("gitea", "project"));
+        }
         Ok(ProviderKind::Github) => {
             return super::provider_error(PhasegentError::not_supported("github", "project"));
         }

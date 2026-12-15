@@ -295,6 +295,48 @@ pub fn credential_summary(role: Role, provider: &str) -> Result<CredentialIdenti
     })
 }
 
+pub fn load_gitea_config(role: Role) -> Result<Option<ForgejoRoleConfig>, String> {
+    Ok(read_model()?
+        .role(role)
+        .and_then(|entry| entry.gitea.clone()))
+}
+
+pub fn gitea_token(role: Role, trusted: &str) -> Result<Option<String>, String> {
+    let model = read_model()?;
+    if model
+        .role(role)
+        .and_then(|entry| entry.gitea.as_ref())
+        .is_none_or(|config| config.api_base != trusted)
+    {
+        return Err("Gitea role instance changed".into());
+    }
+    Ok(model
+        .credential(role, "gitea")
+        .map(|entry| entry.value.clone()))
+}
+
+pub fn save_gitea_auth(
+    role: Role,
+    api_base: &str,
+    repository: &str,
+    credential: &str,
+) -> Result<(), String> {
+    let now = now_epoch_seconds();
+    store()?.update(|document| {
+        document.set_role_gitea_config(
+            role,
+            ForgejoRoleConfig {
+                api_base: api_base.to_owned(),
+                repository: repository.to_owned(),
+                source: "admin-auth-setup".to_owned(),
+                updated_at: now,
+            },
+        )?;
+        document.set_credential(role, "gitea", credential, Some(now))
+    })?;
+    Ok(())
+}
+
 pub fn github_repository(role: Role) -> Result<Option<String>, String> {
     Ok(read_model()?
         .role(role)

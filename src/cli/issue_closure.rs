@@ -1147,7 +1147,10 @@ impl IssueStateReader for ConfiguredIssueStateReader {
             }
             (None, _) => {}
         }
-        if !matches!(provider, "forgejo" | "github" | "gitlab" | "local") {
+        if !matches!(
+            provider,
+            "forgejo" | "gitea" | "github" | "gitlab" | "local"
+        ) {
             // Validate the explicit selection only to surface a conflict; the
             // configured endpoint is never historical ownership proof.
             scoped_instance(self.role, repo_path, provider, project, &self.context)?;
@@ -1386,6 +1389,53 @@ fn scoped_instance(
             }
             Ok(trusted.api_base().to_owned())
         }
+        "gitea" => {
+            if context
+                .repository
+                .as_deref()
+                .is_some_and(|repo| repo != project)
+                || context.project_id.is_some()
+                || context.close_status_id.is_some()
+                || context
+                    .provider
+                    .is_some_and(|kind| kind != crate::providers::ProviderKind::Gitea)
+            {
+                return Err(LookupError::new(
+                    LookupFailure::ScopeMismatch,
+                    "selection does not attest the scoped Gitea repository",
+                ));
+            }
+            let stored = runtime::load_gitea_config(role)?.ok_or_else(|| {
+                LookupError::new(
+                    LookupFailure::MissingConfiguration,
+                    "the Gitea role instance is not configured for this role",
+                )
+            })?;
+            let trusted = crate::providers::gitea::GiteaConfig::new(&stored.api_base, project)
+                .map_err(|error| bounded_error(&error.json()))?;
+            if let Some(base) = context.api_base.as_deref() {
+                let selected = crate::providers::gitea::GiteaConfig::new(base, project)
+                    .map_err(|error| bounded_error(&error.json()))?;
+                if selected.api_base() != trusted.api_base() {
+                    return Err(LookupError::new(
+                        LookupFailure::ScopeMismatch,
+                        "the selected Gitea endpoint does not match the role's trusted instance",
+                    ));
+                }
+            }
+            let origin = crate::remote::forgejo_origin_evidence_at(repo_path)?;
+            if trusted
+                .attest(&origin)
+                .map_err(|error| bounded_error(&error.json()))?
+                != project
+            {
+                return Err(LookupError::new(
+                    LookupFailure::ScopeMismatch,
+                    "the physical origin does not attest the scoped Gitea repository",
+                ));
+            }
+            Ok(trusted.api_base().to_owned())
+        }
         "github" => {
             let config = crate::providers::github::GithubConfig::new(
                 context
@@ -1513,6 +1563,11 @@ fn scoped_provider(
             crate::providers::forgejo::ForgejoProvider::new(config, &token)
                 .map(ProviderDispatcher::Forgejo)
                 .map_err(provider_lookup_error)
+        }
+        "gitea" => {
+            let config = crate::providers::gitea::GiteaConfig::new(&instance, project)
+                .map_err(provider_lookup_error)?;
+            ProviderDispatcher::gitea(role, config).map_err(provider_lookup_error)
         }
         "github" => {
             let config = crate::providers::github::GithubConfig::new(&instance, project)
@@ -1792,7 +1847,10 @@ impl IssueStateReader for TaskAwareIssueStateReader {
                 ),
             )),
             (None, _) => {
-                if !matches!(provider, "forgejo" | "github" | "gitlab" | "local") {
+                if !matches!(
+                    provider,
+                    "forgejo" | "gitea" | "github" | "gitlab" | "local"
+                ) {
                     // A sidecar with no instance cannot prove historical
                     // ownership through the configured endpoint. Validate the
                     // explicit selection only to surface a conflict, then keep.

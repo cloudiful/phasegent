@@ -42,9 +42,10 @@ impl ForgejoProvider {
             .iter()
             .any(|dependency| dependency.state != "closed")
         {
-            return Err(PhasegentError::config(
-                "Forgejo issue has open or unverified dependencies; close them before retrying",
-            ));
+            return Err(PhasegentError::config(format!(
+                "{} issue has open or unverified dependencies; close them before retrying",
+                self.config.host.name()
+            )));
         }
         Ok(())
     }
@@ -105,9 +106,10 @@ impl ForgejoProvider {
         }
         let fresh = self.status_issue(number, &repo)?;
         if first.id != fresh.id || first.state != fresh.state {
-            return Err(PhasegentError::config(
-                "Forgejo issue state changed during preflight; retry",
-            ));
+            return Err(PhasegentError::config(format!(
+                "{} issue state changed during preflight; retry",
+                self.config.host.name()
+            )));
         }
         let native = native_state_value(target);
         let index = number.to_string();
@@ -115,14 +117,31 @@ impl ForgejoProvider {
             .http
             .request(Method::PATCH, &["issues", &index])?
             .json(&json!({"state": native}));
-        let patched: Issue = self.http.write(request, "status transition").map_err(|_| {
-            PhasegentError::request(
-                "status transition",
-                "native state update failed or is unconfirmed; inspect issue before retrying"
-                    .to_owned(),
-            )
-        })?;
-        if !patched.state.trim().eq_ignore_ascii_case(native) {
+        let patched: Issue = self
+            .http
+            .write(request, "status transition")
+            .map_err(|error| {
+                if self.config.host == super::V1Host::Gitea
+                    && target == CLOSED
+                    && matches!(error, PhasegentError::Http { status: 412, .. })
+                {
+                    return PhasegentError::Http {
+                        operation: "issue close".to_owned(),
+                        status: 412,
+                        message:
+                            "Gitea refused closure; check for open dependencies before retrying"
+                                .to_owned(),
+                    };
+                }
+                PhasegentError::request(
+                    "status transition",
+                    "native state update failed or is unconfirmed; inspect issue before retrying"
+                        .to_owned(),
+                )
+            })?;
+        if !patched.state.trim().eq_ignore_ascii_case(native)
+            || (self.config.host == super::V1Host::Gitea && patched.id != fresh.id)
+        {
             return Err(PhasegentError::request("status transition", "partial transition: native state response did not confirm target; inspect issue before retrying".to_owned()));
         }
         self.summary(patched, &repo, Some(number)).map_err(|_| {

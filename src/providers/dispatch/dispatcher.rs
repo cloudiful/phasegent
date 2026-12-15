@@ -17,6 +17,7 @@ pub enum ProviderDispatcher {
     /// Local backend (SQLite-first, PG reserved).
     Local(LocalProvider),
     Forgejo(crate::providers::forgejo::ForgejoProvider),
+    Gitea(crate::providers::gitea::GiteaProvider),
     Github(crate::providers::github::GithubProvider),
     Gitlab(crate::providers::gitlab::GitlabProvider),
 }
@@ -38,6 +39,14 @@ impl ProviderDispatcher {
         ))
     }
 
+    pub fn gitea(
+        role: crate::policy::Role,
+        config: crate::providers::gitea::GiteaConfig,
+    ) -> Result<Self, PhasegentError> {
+        Ok(Self::Gitea(
+            crate::providers::gitea::GiteaProvider::for_role(config, role)?,
+        ))
+    }
     pub fn github(
         role: crate::policy::Role,
         config: crate::providers::github::GithubConfig,
@@ -66,6 +75,7 @@ impl ProviderDispatcher {
             Self::Redmine(_) => ProviderKind::Redmine,
             Self::Local(_) => ProviderKind::Local,
             Self::Forgejo(_) => ProviderKind::Forgejo,
+            Self::Gitea(_) => ProviderKind::Gitea,
             Self::Github(_) => ProviderKind::Github,
             Self::Gitlab(_) => ProviderKind::Gitlab,
         }

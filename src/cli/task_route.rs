@@ -18,6 +18,7 @@ use crate::policy::Role;
 use crate::providers::api::PhasegentError;
 use crate::providers::config::RedmineConfig;
 use crate::providers::forgejo::ForgejoConfig;
+use crate::providers::gitea::GiteaConfig;
 use crate::providers::github::GithubConfig;
 use crate::providers::gitlab::GitlabConfig;
 use crate::providers::{IssueProvider, ProviderDispatcher, ProviderKind};
@@ -178,6 +179,7 @@ pub(crate) fn resolve_timer_route(issue: u64) -> Result<TimerTaskRoute, Phasegen
     let key = binding.key();
     match key.provider() {
         "forgejo" => Err(PhasegentError::not_supported("forgejo", "time tracking")),
+        "gitea" => Err(PhasegentError::not_supported("gitea", "time tracking")),
         "github" => Err(PhasegentError::not_supported("github", "time tracking")),
         "gitlab" => Err(PhasegentError::not_supported("gitlab", "time tracking")),
         "local" => Ok(TimerTaskRoute::Local),
@@ -280,6 +282,24 @@ fn fields_match_context(
         return Ok(false);
     }
     match provider {
+        "gitea" => {
+            if context.project_id.is_some() || context.close_status_id.is_some() {
+                return Err(config_error(
+                    "Gitea does not support --project-id or --close-status-id",
+                ));
+            }
+            if let Some(repository) = context.repository.as_deref()
+                && repository != project
+            {
+                return Ok(false);
+            }
+            if let Some(base) = context.api_base.as_deref() {
+                let normalized = normalize_instance(ProviderKind::Gitea, base, project)?;
+                if normalized != instance {
+                    return Ok(false);
+                }
+            }
+        }
         "forgejo" => {
             if context.project_id.is_some() || context.close_status_id.is_some() {
                 return Err(config_error(
@@ -611,6 +631,10 @@ fn pinned_provider(
                 .map(ProviderDispatcher::Forgejo)
                 .map_err(Into::into)
         }
+        "gitea" => {
+            ProviderDispatcher::gitea(role, GiteaConfig::new(key.instance(), key.project())?)
+                .map_err(Into::into)
+        }
         "github" => {
             ProviderDispatcher::github(role, GithubConfig::new(key.instance(), key.project())?)
                 .map_err(Into::into)
@@ -734,6 +758,16 @@ fn key_from_provider(
             .map_err(PhasegentError::config)?;
             Ok(key)
         }
+        ProviderDispatcher::Gitea(gitea) => {
+            let key = TaskKey::new(
+                "gitea",
+                gitea.api_base(),
+                gitea.repository_scope(),
+                &number.to_string(),
+            )
+            .map_err(PhasegentError::config)?;
+            Ok(key)
+        }
         ProviderDispatcher::Github(github) => {
             let key = TaskKey::new(
                 "github",
@@ -846,6 +880,15 @@ pub(crate) fn preflight_explicit_issue(
                 .ok_or_else(|| PhasegentError::auth("Forgejo role credential is not configured"))?;
             crate::providers::forgejo::ForgejoProvider::new(config, &token)
                 .map(ProviderDispatcher::Forgejo)?
+        }
+        ProviderKind::Gitea => {
+            context.validate(role)?;
+            let config = GiteaConfig::resolve(
+                role,
+                context.api_base.as_deref(),
+                context.repository.as_deref(),
+            )?;
+            ProviderDispatcher::gitea(role, config)?
         }
         ProviderKind::Github => {
             context.validate(role)?;

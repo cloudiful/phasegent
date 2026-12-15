@@ -17,7 +17,7 @@ use std::collections::BTreeMap;
 
 pub const SCHEMA_VERSION: u32 = 2;
 pub const ROLE_NAMES: &[&str] = &["admin", "orchestrator", "executor", "reviewer", "explore"];
-pub const CREDENTIAL_PROVIDERS: &[&str] = &["redmine", "forgejo", "gitlab", "github"];
+pub const CREDENTIAL_PROVIDERS: &[&str] = &["redmine", "forgejo", "gitea", "gitlab", "github"];
 
 /// The value kinds the configuration tree carries.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -455,6 +455,11 @@ pub struct RoleConfig {
         deserialize_with = "de_present"
     )]
     pub forgejo: Option<ForgejoRoleConfig>,
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "de_present"
+    )]
+    pub gitea: Option<ForgejoRoleConfig>,
     #[serde(
         skip_serializing_if = "Option::is_none",
         deserialize_with = "de_present"
@@ -987,6 +992,9 @@ impl RoleConfig {
         if let Some(forgejo) = &self.forgejo {
             validate_forgejo_role_config(forgejo)?;
         }
+        if let Some(gitea) = &self.gitea {
+            validate_v1_config("gitea", gitea)?;
+        }
         if let Some(gitlab) = &self.gitlab {
             validate_gitlab_role_config(gitlab)?;
         }
@@ -1015,13 +1023,17 @@ fn validate_redmine_role_config(config: &RedmineRoleConfig) -> Result<(), String
 }
 
 fn validate_forgejo_role_config(config: &ForgejoRoleConfig) -> Result<(), String> {
+    validate_v1_config("forgejo", config)
+}
+
+fn validate_v1_config(provider: &str, config: &ForgejoRoleConfig) -> Result<(), String> {
     for (field, value) in [
-        ("forgejo apiBase", config.api_base.as_str()),
-        ("forgejo repository", config.repository.as_str()),
-        ("forgejo source", config.source.as_str()),
+        ("apiBase", config.api_base.as_str()),
+        ("repository", config.repository.as_str()),
+        ("source", config.source.as_str()),
     ] {
         if value.trim().is_empty() {
-            return Err(format!("{field} cannot be empty"));
+            return Err(format!("{provider} {field} cannot be empty"));
         }
     }
     Ok(())

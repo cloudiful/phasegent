@@ -72,6 +72,12 @@ pub(crate) fn execute_relation_with_caller(
                 capability.operation(),
             ));
         }
+        Ok(ProviderKind::Gitea) => {
+            return super::provider_error(PhasegentError::not_supported(
+                "gitea",
+                capability.operation(),
+            ));
+        }
         Ok(ProviderKind::Github) => {
             return super::provider_error(PhasegentError::not_supported(
                 "github",

@@ -58,6 +58,7 @@ impl RedmineMetadataProvider for ProviderDispatcher {
             Self::Redmine(provider) => provider.list_projects_page(page),
             Self::Local(provider) => provider.list_projects_page(page),
             Self::Forgejo(provider) => provider.list_projects_page(page),
+            Self::Gitea(_) => Err(PhasegentError::not_supported("gitea", "list_projects_page")),
             Self::Github(_) => Err(PhasegentError::not_supported(
                 "github",
                 "list_projects_page",
@@ -73,6 +74,7 @@ impl RedmineMetadataProvider for ProviderDispatcher {
             Self::Redmine(provider) => provider.list_versions_page(page),
             Self::Local(provider) => provider.list_versions_page(page),
             Self::Forgejo(provider) => provider.list_versions_page(page),
+            Self::Gitea(_) => Err(PhasegentError::not_supported("gitea", "list_versions_page")),
             Self::Github(_) => Err(PhasegentError::not_supported(
                 "github",
                 "list_versions_page",
@@ -86,6 +88,7 @@ impl RedmineMetadataProvider for ProviderDispatcher {
             Self::Redmine(provider) => provider.list_projects(),
             Self::Local(provider) => provider.list_projects(),
             Self::Forgejo(provider) => provider.list_projects(),
+            Self::Gitea(_) => Err(PhasegentError::not_supported("gitea", "list_projects")),
             Self::Github(_) => Err(PhasegentError::not_supported("github", "list_projects")),
             Self::Gitlab(provider) => provider.list_projects(),
         }
@@ -101,6 +104,7 @@ impl RedmineMetadataProvider for ProviderDispatcher {
             Self::Redmine(provider) => provider.create_project(name, identifier, description),
             Self::Local(provider) => provider.create_project(name, identifier, description),
             Self::Forgejo(provider) => provider.create_project(name, identifier, description),
+            Self::Gitea(_) => Err(PhasegentError::not_supported("gitea", "create_project")),
             Self::Github(_) => Err(PhasegentError::not_supported("github", "create_project")),
             Self::Gitlab(provider) => provider.create_project(name, identifier, description),
         }
@@ -111,6 +115,10 @@ impl RedmineMetadataProvider for ProviderDispatcher {
             Self::Redmine(provider) => provider.list_issue_statuses(),
             Self::Local(provider) => provider.list_issue_statuses(),
             Self::Forgejo(provider) => provider.list_issue_statuses(),
+            Self::Gitea(_) => Err(PhasegentError::not_supported(
+                "gitea",
+                "list_issue_statuses",
+            )),
             Self::Github(_) => Err(PhasegentError::not_supported(
                 "github",
                 "list_issue_statuses",
@@ -124,6 +132,10 @@ impl RedmineMetadataProvider for ProviderDispatcher {
             Self::Redmine(provider) => provider.list_project_versions(),
             Self::Local(provider) => provider.list_project_versions(),
             Self::Forgejo(provider) => provider.list_project_versions(),
+            Self::Gitea(_) => Err(PhasegentError::not_supported(
+                "gitea",
+                "list_project_versions",
+            )),
             Self::Github(_) => Err(PhasegentError::not_supported(
                 "github",
                 "list_project_versions",

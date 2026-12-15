@@ -173,6 +173,9 @@ pub(crate) fn execute_status_with_caller(
                     | ProviderKind::Forgejo
                     | ProviderKind::Gitlab,
                 ) => {}
+                Ok(ProviderKind::Gitea) => {
+                    return super::provider_error(PhasegentError::not_supported("gitea", "status"));
+                }
                 Ok(ProviderKind::Github) => {
                     return super::provider_error(PhasegentError::not_supported(
                         "github", "status",
@@ -237,6 +240,9 @@ pub(crate) fn execute_status_with_caller(
             ProviderDispatcher::Local(local) => super::print_result(local.status_next(number)),
             ProviderDispatcher::Forgejo(forgejo) => {
                 super::print_result(forgejo.status_next(number))
+            }
+            ProviderDispatcher::Gitea(_) => {
+                super::provider_error(PhasegentError::not_supported("gitea", "status"))
             }
             ProviderDispatcher::Github(_) => {
                 super::provider_error(PhasegentError::not_supported("github", "status"))
@@ -368,6 +374,9 @@ pub(crate) fn execute_status_with_caller(
                 };
                 print_advance_result(forgejo.transition_status(number, target))
             }
+            ProviderDispatcher::Gitea(_) => {
+                super::provider_error(PhasegentError::not_supported("gitea", "status"))
+            }
             ProviderDispatcher::Github(_) => {
                 super::provider_error(PhasegentError::not_supported("github", "status"))
             }
@@ -475,6 +484,9 @@ pub(crate) fn execute_status_with_caller(
                     Err(error) => return super::provider_error(error),
                 };
                 super::print_result(forgejo.transition_status(number, target))
+            }
+            ProviderDispatcher::Gitea(_) => {
+                super::provider_error(PhasegentError::not_supported("gitea", "status"))
             }
             ProviderDispatcher::Github(_) => {
                 super::provider_error(PhasegentError::not_supported("github", "status"))
