@@ -21,7 +21,7 @@
 
 use crate::providers::IssueProvider;
 use crate::providers::api::PhasegentError;
-use crate::providers::api::RecordOutput;
+use crate::providers::api::{CommentId, RecordOutput};
 use crate::record::spec::RecordSpec;
 use crate::record::store::{
     self, InvalidSummary, RecordEntry, RecordFilter, RecordListEntry, StoredEntry,
@@ -72,7 +72,7 @@ pub(crate) fn create<P: IssueProvider<Error = PhasegentError>>(
     let entries = store::decode_all(issue, provider.list_comments(issue)?);
     match decide(issue, spec, body, &entries) {
         Decision::Match { output, tolerated } => Ok(CreatedRecord {
-            output,
+            output: *output,
             invalid: tolerated,
         }),
         Decision::Refuse(error) => Err(error),
@@ -86,7 +86,7 @@ pub(crate) fn create<P: IssueProvider<Error = PhasegentError>>(
 pub(crate) fn get<P: IssueProvider<Error = PhasegentError>>(
     provider: &P,
     issue: u64,
-    record: u64,
+    record: CommentId,
 ) -> Result<RecordEntry, PhasegentError> {
     let comment = provider.get_comment(issue, record)?;
     match store::decode_one(issue, comment) {
@@ -130,7 +130,7 @@ enum Decision {
     Write,
     /// Exactly one record owns the key and is byte-identical to the request.
     Match {
-        output: RecordOutput,
+        output: Box<RecordOutput>,
         tolerated: InvalidSummary,
     },
     /// The key cannot be resolved, so no write is attempted.
@@ -181,7 +181,7 @@ fn decide(issue: u64, spec: &RecordSpec, body: &str, entries: &[StoredEntry]) ->
     match owned.as_slice() {
         [] => Decision::Write,
         [record] if store::same_request(record, spec, body) => Decision::Match {
-            output: record.output.clone(),
+            output: Box::new(record.output.clone()),
             tolerated,
         },
         [_] => Decision::Refuse(PhasegentError::request(
@@ -219,7 +219,7 @@ fn confirm<P: IssueProvider<Error = PhasegentError>>(
             Err(_) => return Err(ConfirmFailure::Unreadable),
         };
         match decide(issue, spec, body, &entries) {
-            Decision::Match { output, tolerated } => return Ok((output, tolerated)),
+            Decision::Match { output, tolerated } => return Ok((*output, tolerated)),
             Decision::Refuse(error) => return Err(ConfirmFailure::Refused(error)),
             Decision::Write => {}
         }
@@ -449,7 +449,7 @@ mod tests {
 
     fn comment(id: u64, body: &str) -> CommentOutput {
         CommentOutput {
-            id,
+            id: id.into(),
             html_url: Some(format!("http://example/issues/21#change-{id}")),
             marker: None,
             body: Some(body.to_owned()),
@@ -532,7 +532,11 @@ mod tests {
             Ok(comment(999, "unrelated primitive response"))
         }
 
-        fn get_comment(&self, _issue: u64, comment: u64) -> Result<CommentOutput, Self::Error> {
+        fn get_comment(
+            &self,
+            _issue: u64,
+            comment: crate::providers::api::CommentId,
+        ) -> Result<CommentOutput, Self::Error> {
             self.comments
                 .borrow()
                 .iter()
@@ -565,7 +569,7 @@ mod tests {
         assert_eq!(provider.writes(), 1, "exactly one write");
         // The record is adopted from the confirming read, not from the
         // primitive's own response.
-        assert_eq!(created.id, 700);
+        assert_eq!(created.id, 700.into());
         assert_eq!(created.body, "note");
         assert_eq!(created.key, "k1");
         // The tolerated invalid entry is reported next to the write.
@@ -580,7 +584,7 @@ mod tests {
         let replayed =
             create(&provider, 21, &spec(), "note").expect("the replay returns the record");
         assert_eq!(provider.writes(), 0, "a replay never writes");
-        assert_eq!(replayed.id, 501);
+        assert_eq!(replayed.id, 501.into());
         assert_eq!(replayed.invalid.count(), 1);
     }
 

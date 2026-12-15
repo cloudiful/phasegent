@@ -26,7 +26,7 @@ pub(crate) fn parse_record(args: &[String]) -> Result<Command, String> {
             require_exact_positionals(args, 3, "record get")?;
             Ok(Command::Record(RecordCommand::Get {
                 issue: positional_number(args, 1, "record get")?,
-                record: positional_number(args, 2, "record get")?,
+                record: positional_number(args, 2, "record get")?.into(),
             }))
         }
         "list" => {

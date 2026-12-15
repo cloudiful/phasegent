@@ -356,7 +356,7 @@ impl RedmineJournal {
         include_body: bool,
     ) -> CommentOutput {
         CommentOutput {
-            id: self.id,
+            id: self.id.into(),
             html_url: Some(format!("{issue_url}#change-{}", self.id)),
             marker: marker
                 .map(str::to_owned)

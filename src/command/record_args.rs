@@ -28,7 +28,7 @@ pub enum RecordCommand {
     },
     Get {
         issue: u64,
-        record: u64,
+        record: crate::providers::api::CommentId,
     },
     List {
         issue: u64,

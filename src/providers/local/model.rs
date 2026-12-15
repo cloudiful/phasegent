@@ -71,7 +71,7 @@ pub(crate) struct LocalCommentRow {
 impl LocalCommentRow {
     pub(crate) fn to_create_output(&self) -> CommentOutput {
         CommentOutput {
-            id: self.id as u64,
+            id: (self.id as u64).into(),
             html_url: Some(local_comment_url(self.issue_id as u64, self.id as u64)),
             marker: Some(self.marker.clone()),
             body: None,
@@ -80,7 +80,7 @@ impl LocalCommentRow {
 
     pub(crate) fn to_get_output(&self) -> CommentOutput {
         CommentOutput {
-            id: self.id as u64,
+            id: (self.id as u64).into(),
             html_url: Some(local_comment_url(self.issue_id as u64, self.id as u64)),
             marker: Some(self.marker.clone()),
             body: Some(self.body.clone()),
@@ -89,7 +89,7 @@ impl LocalCommentRow {
 
     pub(crate) fn to_find_output(&self) -> CommentOutput {
         CommentOutput {
-            id: self.id as u64,
+            id: (self.id as u64).into(),
             html_url: Some(local_comment_url(self.issue_id as u64, self.id as u64)),
             marker: Some(self.marker.clone()),
             body: None,

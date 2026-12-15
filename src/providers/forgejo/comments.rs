@@ -37,7 +37,7 @@ impl ForgejoProvider {
             ));
         }
         Ok(CommentOutput {
-            id: comment.id,
+            id: comment.id.into(),
             html_url: comment.html_url,
             marker: marker.map(str::to_owned),
             body: include_body.then_some(comment.body),

@@ -259,9 +259,9 @@ impl IssueProvider for GitlabProvider {
     fn get_comment(
         &self,
         issue: u64,
-        comment: u64,
+        comment: crate::providers::api::CommentId,
     ) -> Result<crate::providers::api::CommentOutput, Self::Error> {
-        self.get_issue_comment(issue, comment)
+        self.get_issue_comment(issue, comment.numeric()?)
     }
     fn find_marker(
         &self,
