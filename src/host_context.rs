@@ -145,7 +145,7 @@ fn broker_context_present() -> bool {
 /// Whether the invocation carries any managed marker: the session marker
 /// (either kind) or the legacy role marker.
 fn managed_marker_present() -> bool {
-    crate::policy::session_present() || crate::policy::legacy_role_marker_present()
+    broker_context_present() || crate::policy::managed_marker_present()
 }
 
 /// Resolve the caller context of this invocation from the host broker.
@@ -160,7 +160,7 @@ pub(crate) fn resolve_caller() -> CallerContext {
         Ok(role) => CallerContext::Agent(role),
         Err(denied) => {
             record_denial(&denied);
-            if broker_context_present() || managed_marker_present() {
+            if managed_marker_present() {
                 // A managed session whose broker context is absent or
                 // unusable cannot be verified, so it fails closed instead of
                 // becoming operator.
