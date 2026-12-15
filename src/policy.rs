@@ -183,7 +183,6 @@ pub const HOST_SESSION_ENV: &str = "OPENCODE_SESSION_ID";
 /// It is now a marker only: it never grants an identity, it only marks the
 /// invocation as managed so it fails closed without a verified host
 /// context.
-#[allow(dead_code)]
 pub const ROLE_ENV: &str = "PHASEGENT_ROLE";
 
 /// Whether a managed session marker is present (even blank). Either
@@ -251,19 +250,12 @@ pub(crate) fn managed_marker_present() -> bool {
     session_present() || legacy_role_marker_present()
 }
 
-/// Whether `session_env` as injected by tests marks a managed session.
-/// `None` means absent; `Some(_)` (even empty) means present.
-#[allow(dead_code)]
-pub fn session_present_for(session_env: Option<&str>) -> bool {
-    session_env.is_some()
-}
-
 /// Whether either managed marker as injected by tests marks a managed
 /// session. `None`/`None` means an unmanaged Operator; either `Some(_)`
 /// (even empty) means present and fails closed without a role. Pure helper
 /// for the host-marker CLI tests so parallel assertions never read global
 /// env; production uses [`session_present`].
-#[allow(dead_code)]
+#[cfg(test)]
 pub fn session_present_for_both(session_env: Option<&str>, host_session_env: Option<&str>) -> bool {
     session_env.is_some() || host_session_env.is_some()
 }
@@ -286,7 +278,6 @@ impl CallerContext {
 
     /// The explicit agent role, if any. Used for role-filtered help and
     /// scoped config semantics; `None` for Operator and managed-missing.
-    #[allow(dead_code)]
     pub const fn role(self) -> Option<Role> {
         match self {
             Self::Agent(role) => Some(role),
