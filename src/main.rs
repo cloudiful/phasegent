@@ -62,11 +62,25 @@ fn check_pi_metadata() -> i32 {
     }
 }
 
-const PI_ISOLATE: &str = "__pi_isolate_v1";
+#[derive(Clone, Copy)]
+enum PiOperation {
+    Isolate,
+    Verify,
+}
+
+fn pi_operation() -> Option<PiOperation> {
+    match std::env::args_os().nth(1)?.to_str()? {
+        "__pi_isolate_v1" => Some(PiOperation::Isolate),
+        "__pi_verify_v1" => Some(PiOperation::Verify),
+        _ => None,
+    }
+}
 
 fn main() {
-    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new(PI_ISOLATE)) {
-        std::process::exit(cli::worktree::pi::run());
+    match pi_operation() {
+        Some(PiOperation::Isolate) => std::process::exit(cli::worktree::pi::run()),
+        Some(PiOperation::Verify) => std::process::exit(cli::worktree::pi::verify()),
+        None => {}
     }
     let args: Vec<String> = std::env::args().skip(1).collect();
     #[cfg(target_os = "linux")]

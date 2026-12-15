@@ -26,7 +26,7 @@ function checked(signal, operation) {
   }
 }
 
-function validate(files) {
+export function validate(files) {
   requireSafe(Array.isArray(files) && files.length >= 1 && files.length <= 8);
   const paths = [...files];
   requireSafe(new Set(paths).size === paths.length);
@@ -125,6 +125,20 @@ function inspect(cwd, path, operation, edit) {
   }
 }
 
+function checkText(text) {
+  requireSafe(!/[\x00-\x08\x0b\x0e-\x1f\x7f]/.test(text) && !/-----BEGIN [^-]*PRIVATE KEY-----/.test(text));
+}
+
+export function checkOutputs(texts) {
+  let total = 0;
+  for (const text of texts) {
+    checkText(text);
+    const size = Buffer.byteLength(text);
+    total += size;
+    requireSafe(size <= MAX_FILE && total <= MAX_TOTAL && Buffer.from(text).toString() === text);
+  }
+}
+
 function capture(cwd, paths, metadata, signal) {
   const snapshot = paths.map((path, index) => inspect(cwd, path, (fd, id, identity) => {
     const expected = metadata[index];
@@ -143,7 +157,7 @@ function capture(cwd, paths, metadata, signal) {
       }
       requireSafe(count === size);
       const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
-      requireSafe(!/[\x00-\x08\x0b\x0e-\x1f\x7f]/.test(text) && !/-----BEGIN [^-]*PRIVATE KEY-----/.test(text));
+      checkText(text);
       return Object.freeze({ path, text });
     } finally {
       closeSync(reader);
@@ -163,10 +177,17 @@ export function prepareSnapshot(cwd, files, signal) {
     requireSafe(new Set(metadata.map((file) => file.id)).size === paths.length);
     requireSafe(metadata.reduce((total, file) => total + file.size, 0) <= MAX_TOTAL);
     return Object.freeze({
+      cwd,
       files: paths,
-      withTarget(cli, visit) {
-        requireSafe(paths.length === 1);
-        return inspect(cwd, paths[0], undefined, { id: metadata[0].id, cli, visit });
+      captureAt(index) {
+        return checked(signal, () => capture(cwd, [paths[index]], [metadata[index]], signal)[0]);
+      },
+      withTarget(cli, visit, index) {
+        if (index === undefined) {
+          requireSafe(paths.length === 1);
+          index = 0;
+        }
+        return inspect(cwd, paths[index], undefined, { id: metadata[index].id, cli, visit });
       },
       capture: () => checked(signal, () => capture(cwd, paths, metadata, signal)),
     });

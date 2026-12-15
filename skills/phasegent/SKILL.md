@@ -20,8 +20,10 @@ this one and load on demand.
   from a trusted shell. Do not run the installer in Codex.
 - In OpenCode, read `references/opencode.md` next for native execution.
 - In Pi, read `references/pi.md` next. Follow it for provider reads,
-  tool-free snapshot questions, edit proposals, advisory review and
-  user-confirmed application. Only the user can request a locked worktree
+  tool-free snapshot questions, one-file proposals and scoped 2–4 file
+  proposals in a locked task checkout. Separate advisory proposal review,
+  user-confirmed application and advisory review of actual batch changes.
+  Only the user can request a locked worktree
   with `/phasegent isolate <issue>`. Pi SDK child roles are local tasks, not
   broker identities or tracked phase assignments.
 - Host detection does not establish identity. On unsupported hosts never

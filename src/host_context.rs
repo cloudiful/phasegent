@@ -300,7 +300,12 @@ struct IsolationReply {
     cwd: String,
 }
 
-pub(crate) fn authorize_isolation(issue: u64, head: &str, cwd: &str) -> Option<String> {
+pub(crate) fn authorize_pi(
+    operation: crate::PiOperation,
+    issue: u64,
+    head: &str,
+    cwd: &str,
+) -> Option<String> {
     use crate::policy::{HOST_SESSION_ENV, PI_SESSION_ENV, SESSION_ENV};
     if crate::policy::codex_shell_present()
         || std::env::var_os(HOST_SESSION_ENV).is_some()
@@ -314,10 +319,11 @@ pub(crate) fn authorize_isolation(issue: u64, head: &str, cwd: &str) -> Option<S
     }
     let endpoint = std::env::var(BROKER_ADDR_ENV).ok()?;
     let token = std::env::var(BROKER_TOKEN_ENV).ok()?;
-    isolation_request(&endpoint, &token, &session, issue, head, cwd).then_some(session)
+    pi_request(operation, &endpoint, &token, &session, issue, head, cwd).then_some(session)
 }
 
-fn isolation_request(
+fn pi_request(
+    operation: crate::PiOperation,
     endpoint: &str,
     token: &str,
     session: &str,
@@ -338,7 +344,11 @@ fn isolation_request(
     {
         return false;
     }
-    let request = serde_json::json!({"v":PROTOCOL_VERSION,"op":"pi_isolate","token":token,"session":session,"issue":issue,"head":head,"cwd":cwd});
+    let op = match operation {
+        crate::PiOperation::Isolate => "pi_isolate",
+        crate::PiOperation::Verify => "pi_verify",
+    };
+    let request = serde_json::json!({"v":PROTOCOL_VERSION,"op":op,"token":token,"session":session,"issue":issue,"head":head,"cwd":cwd});
     let Ok(buffer) = exchange(endpoint, &request) else {
         return false;
     };
@@ -346,7 +356,7 @@ fn isolation_request(
         return false;
     };
     reply.v == PROTOCOL_VERSION
-        && reply.op == "pi_isolate"
+        && reply.op == op
         && reply.ok
         && reply.role == "orchestrator"
         && reply.session == session
@@ -356,7 +366,7 @@ fn isolation_request(
 }
 
 pub(crate) fn prepare_git(command: &mut std::process::Command) {
-    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new(crate::PI_ISOLATE)) {
+    if crate::pi_operation().is_some() {
         command
             .env_remove(BROKER_ADDR_ENV)
             .env_remove(BROKER_TOKEN_ENV)

@@ -80,17 +80,73 @@ pub(super) fn add_locked_pi(
     {
         return Err(failed());
     }
+    verify_locked_pi(runner, target, branch, head, identity)
+}
+
+fn pi_lock(lock: &Path) -> Option<()> {
+    use std::io::Read;
+    let metadata = lock.symlink_metadata().ok()?;
+    if !metadata.is_file() || metadata.len() > 32 {
+        return None;
+    }
+    let mut options = std::fs::File::options();
+    options.read(true);
+    #[cfg(target_os = "linux")]
+    {
+        use rustix::fs::OFlags;
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags((OFlags::NOFOLLOW | OFlags::NONBLOCK).bits() as i32);
+    }
+    let file = options.open(lock).ok()?;
+    let mut reason = Vec::new();
+    (&file).take(33).read_to_end(&mut reason).ok()?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let pinned = file.metadata().ok()?;
+        let current = lock.symlink_metadata().ok()?;
+        for entry in [&metadata, &pinned, &current] {
+            if entry.nlink() != 1 || entry.dev() != pinned.dev() || entry.ino() != pinned.ino() {
+                return None;
+            }
+        }
+    }
+    matches!(reason.as_slice(), b"phasegent-pi" | b"phasegent-pi\n").then_some(())
+}
+
+pub(crate) fn verify_locked_pi(
+    runner: &dyn WorktreeRunner,
+    target: &Path,
+    branch: &str,
+    head: &str,
+    identity: &str,
+) -> Result<(), WorktreeError> {
+    let failed = || WorktreeError::new("git", "locked worktree verification failed");
     let (dir, common) = checkout_git_dirs(runner, target)?;
-    let lock = Path::new(&dir).join("locked");
-    let metadata = std::fs::symlink_metadata(&lock).map_err(|_| failed())?;
     if common != identity
-        || dir == common
-        || !metadata.is_file()
-        || metadata.len() > 32
-        || !matches!(
-            std::fs::read(&lock).as_deref(),
-            Ok(b"phasegent-pi" | b"phasegent-pi\n")
-        )
+        || Path::new(&dir).parent() != Some(Path::new(identity).join("worktrees").as_path())
+    {
+        return Err(failed());
+    }
+    let backlink = Path::new(&dir).join("gitdir");
+    let metadata = backlink.symlink_metadata().map_err(|_| failed())?;
+    if !metadata.is_file() || metadata.len() > 8192 {
+        return Err(failed());
+    }
+    use std::io::Read;
+    let mut raw = String::new();
+    std::fs::File::open(backlink)
+        .map_err(|_| failed())?
+        .take(8193)
+        .read_to_string(&mut raw)
+        .map_err(|_| failed())?;
+    if raw.len() > 8192
+        || Path::new(&dir)
+            .join(path_line(&raw)?)
+            .canonicalize()
+            .map_err(|_| failed())?
+            != target.join(".git")
+        || pi_lock(&Path::new(&dir).join("locked")).is_none()
         || checkout_root(runner, target)? != target
         || head_rev(runner, target)?.as_deref() != Some(head)
         || current_branch_for(runner, target)? != branch
