@@ -31,6 +31,8 @@ mod api;
 mod occupancy;
 #[path = "opencode/parse.rs"]
 mod parse;
+pub(crate) use super::naming::cache_base_dir;
+pub(crate) use parse::projects;
 #[path = "opencode/process.rs"]
 mod process;
 
@@ -47,8 +49,8 @@ mod tests;
 // import in a child module is invisible to the unused-import lint.
 #[allow(unused_imports)]
 pub(crate) use api::{
-    ApiError, ListRequest, LocatedSession, MAX_PAGE_SIZE, OpenCodeApi, ProcessOpenCodeApi,
-    SessionPage,
+    ApiError, Inventory, ListRequest, LocatedSession, MAX_PAGE_SIZE, OpenCodeApi,
+    ProcessOpenCodeApi, SessionPage,
 };
 #[allow(unused_imports)]
 pub(crate) use occupancy::{

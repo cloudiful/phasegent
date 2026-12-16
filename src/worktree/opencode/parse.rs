@@ -21,31 +21,45 @@ pub(super) fn project_for_directory(
     body: &str,
     directory: &std::path::Path,
 ) -> Result<String, ApiError> {
-    let value: Value = serde_json::from_str(body)
+    let target = crate::worktree::canonical_or_self(directory);
+    projects(body)?
+        .into_iter()
+        .find(|p| p.canonical == target && p.unique)
+        .map(|p| p.id)
+        .ok_or_else(|| ApiError::plain("no unique project matches the verified main checkout"))
+}
+
+#[derive(serde::Deserialize)]
+pub(crate) struct Project {
+    pub id: String,
+    pub canonical: std::path::PathBuf,
+    #[serde(skip)]
+    pub unique: bool,
+    #[serde(flatten)]
+    _extra: std::collections::HashMap<String, serde::de::IgnoredAny>,
+}
+
+pub(crate) fn projects(body: &str) -> Result<Vec<Project>, ApiError> {
+    let mut rows: Vec<Project> = serde_json::from_str(body)
         .map_err(|error| ApiError::new("invalid project list", &error))?;
-    let projects = value
-        .as_array()
-        .ok_or_else(|| ApiError::plain("project list is not an array"))?;
-    let mut matched = None;
-    for project in projects {
-        let id = project
-            .get("id")
-            .and_then(Value::as_str)
-            .filter(|id| !id.trim().is_empty())
-            .ok_or_else(|| ApiError::plain("project has no valid id"))?;
-        let path = project
-            .get("canonical")
-            .and_then(Value::as_str)
-            .filter(|path| !path.trim().is_empty() && std::path::Path::new(path).is_absolute())
-            .ok_or_else(|| ApiError::plain("project has no absolute canonical path"))?;
-        if crate::worktree::same_directory(std::path::Path::new(path), directory) {
-            if matched.is_some() {
-                return Err(ApiError::plain("project directory match is ambiguous"));
-            }
-            matched = Some(id.to_owned());
+    let mut ids = std::collections::HashMap::new();
+    let mut paths = std::collections::HashMap::new();
+    for row in &mut rows {
+        if row.id.trim().is_empty()
+            || row.id.trim() != row.id
+            || row.id.chars().any(char::is_control)
+            || !row.canonical.is_absolute()
+        {
+            return Err(ApiError::plain("invalid project mapping"));
         }
+        row.canonical = crate::worktree::canonical_or_self(&row.canonical);
+        *ids.entry(row.id.clone()).or_insert(0usize) += 1;
+        *paths.entry(row.canonical.clone()).or_insert(0usize) += 1;
     }
-    matched.ok_or_else(|| ApiError::plain("no project matches the verified main checkout"))
+    for row in &mut rows {
+        row.unique = ids[&row.id] == 1 && paths[&row.canonical] == 1;
+    }
+    Ok(rows)
 }
 
 /// Parse the body of a successful `session.get` response

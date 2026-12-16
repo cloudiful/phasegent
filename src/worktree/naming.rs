@@ -159,7 +159,7 @@ pub fn cache_root_in(base: &Path, fingerprint: &str) -> Result<PathBuf, Worktree
     Ok(cache)
 }
 
-pub(super) fn cache_base_dir() -> Option<PathBuf> {
+pub(crate) fn cache_base_dir() -> Option<PathBuf> {
     if let Some(override_path) = std::env::var_os("PHASEGENT_WORKTREE_CACHE_DIR") {
         let path = PathBuf::from(override_path);
         if path.is_absolute() {

@@ -195,6 +195,14 @@ pub(crate) struct RunCounts {
     pub kept_issue: u64,
     /// The failed candidates.
     pub failed: u64,
+    #[serde(default)]
+    pub inventory_stale_projects: u64,
+    #[serde(default)]
+    pub inventory_would_refresh: u64,
+    #[serde(default)]
+    pub inventory_refreshed: u64,
+    #[serde(default)]
+    pub inventory_failures: u64,
 }
 
 /// One typed diagnostic event.
