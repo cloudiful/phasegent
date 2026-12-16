@@ -42,6 +42,7 @@ use crate::worktree::{ProcessWorktreeRunner, WorktreeError};
 use super::{config_error, open_storage, storage_error};
 
 mod active_guard;
+mod inventory;
 mod timing;
 mod worktrees;
 
@@ -312,6 +313,10 @@ fn execute_prune_pass(
         None => None,
     };
 
+    let mut inventory = inventory::Pass::default();
+    let filter = explicit_scope.as_ref().map(|scope| match scope {
+        Scope::Resolved { identity, .. } | Scope::Skipped { identity, .. } => identity.clone(),
+    });
     let storage = match open_pass_storage(dry_run) {
         Ok(Some(storage)) => storage,
         Ok(None) => {
@@ -320,7 +325,7 @@ fn execute_prune_pass(
                 &logger,
                 &timing,
                 "ok",
-                Some(diag_counts(&aggregate.totals, 0)),
+                Some(inventory.finish(api, filter.as_deref(), dry_run, RunCounts::default())),
             );
             return emit_prune(&aggregate, format, verbose, started);
         }
@@ -450,17 +455,7 @@ fn execute_prune_pass(
         if inventory_refresh_needed(dry_run, &worktree_summary.actions) {
             let main =
                 crate::lifecycle::cleanup::target::resolve_main_checkout(&runner, &path, &identity);
-            let result = main.resolve().map_err(str::to_owned).and_then(|main| {
-                measured_api
-                    .refresh_repository_worktrees(main)
-                    .map_err(|error| error.message)
-            });
-            if let Err(reason) = result {
-                crate::cli::report_local_warnings(
-                    "OpenCode worktree inventory",
-                    Some(crate::lifecycle::bounded(&reason)),
-                );
-            }
+            inventory.after_removal(measured_api, main.resolve(), &identity);
         }
         tally.finish_repository(skipped_reason.is_some());
         tally.set_stage(TallyStage::Complete);
@@ -492,7 +487,12 @@ fn execute_prune_pass(
         &logger,
         &timing,
         "ok",
-        Some(diag_counts(&aggregate.totals, scanned_total)),
+        Some(inventory.finish(
+            api,
+            filter.as_deref(),
+            dry_run,
+            diag_counts(&aggregate.totals, scanned_total),
+        )),
     );
     emit_prune(&aggregate, format, verbose, started)
 }
@@ -537,6 +537,7 @@ fn diag_counts(totals: &PruneTotals, scanned: usize) -> RunCounts {
         kept_protected: totals.kept_protected as u64,
         kept_issue: totals.kept_issue as u64,
         failed: totals.failed as u64,
+        ..RunCounts::default()
     }
 }
 
