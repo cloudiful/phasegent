@@ -37,6 +37,7 @@ pub(crate) fn parse_worktree(args: &[String]) -> Result<Command, String> {
         )));
     }
     match name.unwrap() {
+        "handoff" => parse_handoff(&args[1..]),
         "acquire" => parse_acquire(args),
         "status" => parse_status(args),
         "list" => parse_list(args),
@@ -44,6 +45,47 @@ pub(crate) fn parse_worktree(args: &[String]) -> Result<Command, String> {
         "prune" => parse_prune(args),
         value => Err(format!("unknown worktree command '{value}'")),
     }
+}
+
+fn parse_handoff(args: &[String]) -> Result<Command, String> {
+    let invalid = "invalid worktree handoff options";
+    let mut values = std::collections::BTreeMap::new();
+    for pair in args.chunks(2) {
+        let [key, value] = pair else {
+            return Err(invalid.into());
+        };
+        if !matches!(
+            key.as_str(),
+            "--host" | "--issue" | "--base" | "--session" | "--format"
+        ) || values.insert(key.as_str(), value.as_str()).is_some()
+        {
+            return Err(invalid.into());
+        }
+    }
+    let number = *values.get("--issue").ok_or(invalid)?;
+    let issue = number.parse::<u64>().map_err(|_| invalid)?;
+    let base = *values.get("--base").ok_or(invalid)?;
+    let session = *values.get("--session").ok_or(invalid)?;
+    if values.get("--host") != Some(&"claude")
+        || values.get("--format").is_some_and(|v| *v != "json")
+        || !(1..=9_007_199_254_740_991).contains(&issue)
+        || issue.to_string() != number
+        || !matches!(base.len(), 40 | 64)
+        || !base
+            .bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+        || !(1..=64).contains(&session.len())
+        || !session
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+    {
+        return Err(invalid.into());
+    }
+    Ok(Command::Worktree(WorktreeCommand::Handoff {
+        issue,
+        base: base.into(),
+        session: session.into(),
+    }))
 }
 
 fn parse_acquire(args: &[String]) -> Result<Command, String> {

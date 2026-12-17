@@ -26,7 +26,7 @@ fn worktree_help_parts(
         "Worktree commands for {}:",
         role.map_or("all roles", Role::as_str)
     );
-    let mutating: Vec<HelpRow<'static>> = vec![
+    let mut mutating: Vec<HelpRow<'static>> = vec![
         (
             "acquire",
             "Acquire or reuse a registered worktree directory",
@@ -38,6 +38,13 @@ fn worktree_help_parts(
             &["worktree", "prune"],
         ),
     ];
+    if operator_help(role) {
+        mutating.push((
+            "handoff",
+            "Prepare a locked Claude Code checkout (human Operator only)",
+            &["worktree", "handoff"],
+        ));
+    }
     let readonly: Vec<HelpRow<'static>> = vec![
         (
             "status",
@@ -98,6 +105,7 @@ pub(crate) fn print_worktree_help(role: Option<Role>) {
 /// Per-subcommand `worktree` help body (no trailing newline).
 pub(crate) fn worktree_command_help_text(role: Option<Role>, command: &str) -> String {
     match command {
+        "handoff" if operator_help(role) => "Usage: worktree handoff --issue N --host claude --base SHA --session LABEL [--format json]\n\nHuman Operator only. From a trusted Unix repository root, use the full lowercase current HEAD SHA and a human label (1–64 ASCII letters, digits, _ or -). Requires a unique existing task in this repository. Creates a locked checkout excluding uncommitted changes and writes local storage. Git metadata is shared. Project settings, hooks and filters may run code.\n\nEnter the returned path and manually start a trusted Claude Code installation using the suggested launch_argv:\n  claude --permission-mode default --strict-mcp-config --disable-slash-commands --tools Read,Glob,Grep,Edit --disallowedTools 'mcp__*'\n\nProvide a sanitized task and identify permitted existing files interactively. Use a separate advisory plugin session if needed. Inspect the diff and run tests manually. This grants no Operator authority and does not sandbox Claude, confine it to this directory or guarantee a prompt for every edit. No automatic release or cleanup: stop all users before manually unlocking with Git.".into(),
         "acquire" => orchestrator_help(role, ACQUIRE_HELP),
         "status" => read_surface_help(role, STATUS_HELP),
         "list" => read_surface_help(role, LIST_HELP),
@@ -109,6 +117,10 @@ pub(crate) fn worktree_command_help_text(role: Option<Role>, command: &str) -> S
 
 pub(crate) fn print_worktree_command_help(role: Option<Role>, command: &str) {
     println!("{}", worktree_command_help_text(role, command));
+}
+
+fn operator_help(role: Option<Role>) -> bool {
+    role.is_none() && crate::output::context::current_or_default().human_caller
 }
 
 fn orchestrator_help(role: Option<Role>, text: &str) -> String {

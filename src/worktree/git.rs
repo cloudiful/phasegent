@@ -49,7 +49,22 @@ pub fn worktree_add_from(
     Ok(())
 }
 
-pub(super) fn add_locked_pi(
+#[derive(Clone, Copy)]
+pub(crate) enum LockedHost {
+    Pi,
+    Claude,
+}
+impl LockedHost {
+    fn reason(self) -> &'static str {
+        match self {
+            Self::Pi => "phasegent-pi",
+            Self::Claude => "phasegent-claude",
+        }
+    }
+}
+
+pub(super) fn add_locked(
+    host: LockedHost,
     runner: &dyn WorktreeRunner,
     source: &Path,
     target: &Path,
@@ -67,7 +82,7 @@ pub(super) fn add_locked_pi(
                     "add",
                     "--lock",
                     "--reason",
-                    "phasegent-pi",
+                    host.reason(),
                     "-b",
                     branch,
                     path,
@@ -80,10 +95,10 @@ pub(super) fn add_locked_pi(
     {
         return Err(failed());
     }
-    verify_locked_pi(runner, target, branch, head, identity)
+    verify_locked(host, runner, target, branch, head, identity)
 }
 
-fn pi_lock(lock: &Path) -> Option<()> {
+fn host_lock(host: LockedHost, lock: &Path) -> Option<()> {
     use std::io::Read;
     let metadata = lock.symlink_metadata().ok()?;
     if !metadata.is_file() || metadata.len() > 32 {
@@ -111,10 +126,11 @@ fn pi_lock(lock: &Path) -> Option<()> {
             }
         }
     }
-    matches!(reason.as_slice(), b"phasegent-pi" | b"phasegent-pi\n").then_some(())
+    (reason.strip_suffix(b"\n").unwrap_or(&reason) == host.reason().as_bytes()).then_some(())
 }
 
-pub(crate) fn verify_locked_pi(
+pub(crate) fn verify_locked(
+    host: LockedHost,
     runner: &dyn WorktreeRunner,
     target: &Path,
     branch: &str,
@@ -146,7 +162,7 @@ pub(crate) fn verify_locked_pi(
             .canonicalize()
             .map_err(|_| failed())?
             != target.join(".git")
-        || pi_lock(&Path::new(&dir).join("locked")).is_none()
+        || host_lock(host, &Path::new(&dir).join("locked")).is_none()
         || checkout_root(runner, target)? != target
         || head_rev(runner, target)?.as_deref() != Some(head)
         || current_branch_for(runner, target)? != branch

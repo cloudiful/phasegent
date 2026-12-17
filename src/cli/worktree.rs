@@ -29,6 +29,7 @@ use crate::worktree::WorktreeError;
 use crate::worktree::repo_identity;
 
 pub(crate) mod acquire;
+mod locked;
 pub(crate) mod pi;
 mod probe;
 mod prune;
@@ -127,6 +128,7 @@ pub(crate) fn execute_worktree_scoped(
     // reconciliation access.
     if caller.is_managed_without_role() {
         let operation = match &command {
+            WorktreeCommand::Handoff { .. } => "worktree handoff",
             WorktreeCommand::Acquire { .. } => "worktree acquire",
             WorktreeCommand::Status { .. } => "worktree status",
             WorktreeCommand::List { .. } => "worktree list",
@@ -230,6 +232,11 @@ pub(crate) fn execute_worktree_scoped(
             &runner,
             acquire_task.as_ref(),
         ),
+        WorktreeCommand::Handoff {
+            issue,
+            base,
+            session,
+        } => locked::handoff(context, issue, &base, &session),
         WorktreeCommand::Status { issue, page } => query::execute_status_page(issue, page),
         WorktreeCommand::List {
             repo,
@@ -272,6 +279,7 @@ fn is_read_role(role: Role) -> bool {
 /// gate and the command dispatch can never name a different operation.
 fn worktree_operation(command: &WorktreeCommand) -> Option<&'static str> {
     Some(match command {
+        WorktreeCommand::Handoff { .. } => "worktree handoff",
         WorktreeCommand::Acquire { .. } => "worktree acquire",
         WorktreeCommand::Status { .. } => "worktree status",
         WorktreeCommand::List { .. } => "worktree list",
@@ -283,6 +291,7 @@ fn worktree_operation(command: &WorktreeCommand) -> Option<&'static str> {
 /// Whether the caller may run the subcommand behind `operation`.
 fn worktree_authorized(caller: CallerContext, operation: &str) -> bool {
     match operation {
+        "worktree handoff" => caller == CallerContext::Operator,
         "worktree acquire" | "worktree prune" => caller.is_orchestrator_authorized(),
         _ => caller.is_worktree_read_authorized(),
     }
