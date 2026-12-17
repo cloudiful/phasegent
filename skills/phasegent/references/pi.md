@@ -1,8 +1,9 @@
 # Pi 1.10.0
 
 The shared skill supplies instructions. The separate Pi extension supplies
-provider reads, local delegation through the Pi SDK and a manual worktree
-command. Neither discovery nor loading grants a role.
+provider reads, local delegation through the Pi SDK and human commands for
+worktrees, application, checks, repair and session history. Neither discovery
+nor loading grants a role.
 
 ## Operator setup
 
@@ -142,7 +143,7 @@ This says nothing about unrelated paths or repository-wide cleanliness.
 ## Inspect and apply
 
 `/phasegent status` shows active work, the latest in-memory handle and review
-state. Only one delegation or application runs at a time. `/phasegent cancel`
+state. Only one delegation, application, check or repair runs at a time. `/phasegent cancel`
 requests cancellation of pending work; `/phasegent revoke` also clears the
 handle and provider access. Neither recalls data or undoes writes. A new
 proposal, session, model or working directory, reload or shutdown invalidates
@@ -180,9 +181,55 @@ Only after verified batch success, reuse the **same** handle with
 Fresh consent sends the full original and current on-disk contents to a new
 child, not the proposal. The extension rechecks the original Git evidence
 and requires the same post-write file identities and exact expected bytes.
-Look for `evidence: "actual"` in `untrustedAdvisoryReview`. The handle is
-review-only even on PASS. No automatic review, arbitrary checks, commits or
-delivery follow. Stop if evidence is stale or the handle is unavailable.
+Look for `evidence: "actual"` in `untrustedAdvisoryReview`. Even a PASS
+cannot authorize another application. Stop if evidence is stale or the
+handle is unavailable.
+
+## Human checks and repair
+
+Only the user in the same persisted primary Linux TUI can run
+`/phasegent check <proposalId> <recipe>` on the current verified applied
+batch. Use the exact handle and one fixed recipe:
+
+- `cargo-build`: `cargo build --offline`
+- `cargo-test`: `cargo test --offline --all-targets`
+- `bun-test`: `bun test`
+
+Stop other writers first. Inspect the checkout, executable, real target and
+arguments before approving. Require a regular root `Cargo.toml` or
+`package.json` and trusted tools outside the checkout. This runs arbitrary
+project code **as you**, not in a sandbox. Even offline it may use toolchain
+configuration, read secrets, access the network or modify unrelated files.
+Only `HOME`, a filtered external `PATH` and `PI_SESSION_ID` are passed.
+Checks refuse `NODE_V8_COVERAGE`. Bun launches the tool directly; Node
+requires an external native runtime with `process.execve` and reserves exit
+125 for launch failure (unavailable, not eligible for repair).
+The runner ignores stdin, stdout and stderr. It never captures, displays,
+stores or sends logs. The timeout is 120 seconds. Cancellation, timeout and exit
+trigger process-group cleanup; detached helpers can survive. Inspect any
+uncertain outcome manually. Only the task, original Git evidence and batch
+files are rechecked, not the whole checkout.
+
+Only a verified nonzero exit from the latest check permits the user to run
+`/phasegent repair <proposalId> <diagnosis>`. Enter a short single line
+(1–256 visible characters), **never secrets or raw output**. A new check
+supersedes the previous result. Advisory FAIL, timeout or partial application
+does not qualify. Approval consumes the failure and sends the original task,
+latest check and diagnosis, and full current contents of the same files to
+one fresh executor. This may cost money; it does not apply edits.
+
+Use the new handle for independent proposal review. The reviewer sees the
+same task and diagnosis, current files and proposed edits (`null` means
+unchanged). Require a new advisory PASS and `/phasegent apply <proposalId>`
+with exact approval of every changed file. Actual review compares cumulative
+changes against the original Git baseline. Checks and repairs never repeat
+automatically; the user may request a fresh check after verified application.
+
+`/phasegent history` shows only the latest 12 batch outcomes in memory:
+time, issue, short handle when available, phase, outcome and applicable
+recipe and exit code. No diagnosis or provider record. History and status
+are not proof of freshness or authorization. Revoke, session or model
+change, owner mismatch, host conflict, reload and shutdown clear history.
 
 ## Limits
 

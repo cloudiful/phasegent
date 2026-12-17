@@ -23,8 +23,11 @@ this one and load on demand.
   tool-free snapshot questions, one-file proposals and scoped 2–4 file
   proposals in a locked task checkout. Separate advisory proposal review,
   user-confirmed application and advisory review of actual batch changes.
-  Only the user can request a locked worktree
-  with `/phasegent isolate <issue>`. Pi SDK child roles are local tasks, not
+  Only the user can request `/phasegent isolate <issue>`, run a trusted
+  project check with `/phasegent check <proposalId> <recipe>`, request
+  `/phasegent repair <proposalId> <diagnosis>` after a failed check, or
+  inspect `/phasegent history`. Never enter secrets or raw output.
+  Pi SDK child roles are local tasks, not
   broker identities or tracked phase assignments.
 - Host detection does not establish identity. On unsupported hosts never
   simulate roles or bypass missing capabilities; stop dependent work.

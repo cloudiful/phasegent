@@ -14,7 +14,7 @@ function checkEdit(file, edit) {
   applyProposal(file, edit);
 }
 
-function checkFiles(files, evidence) {
+function checkFiles(files, evidence, repair) {
   ensure(Array.isArray(files) && files.length >= 1 && files.length <= 4);
   const paths = new Set();
   for (const file of files) {
@@ -22,19 +22,23 @@ function checkFiles(files, evidence) {
       plain(file.path, 240) && file.path.length && !/[\n\t]/.test(file.path) && !paths.has(file.path) &&
       plain(file.text, 32 * 1024));
     paths.add(file.path);
-    if (evidence === "proposal") checkEdit(file, file.proposal);
+    if (evidence === "proposal" && !(repair && file.proposal === null)) checkEdit(file, file.proposal);
     if (evidence === "originalText") ensure(plain(file.originalText, 32 * 1024));
   }
 }
 
-export function rolePrompt(role, files) {
+export function rolePrompt(role, files, repair = false) {
+  if (repair) ensure(files?.length >= 2 && (role === "executor" || role === "reviewer"));
   switch (role) {
     case "explore":
       return boundary + "Answer concisely in plain text and cite paths.";
     case "executor":
       if (files?.length !== 1) {
         checkFiles(files);
-        return boundary + 'Return only JSON {"edits":[{"path":"exact file path","before":"unique nonempty exact substring","after":"different literal replacement"}]}. Include exactly one edit per supplied file in input order, no extra keys. Keep the entire answer within 8192 UTF-8 bytes.';
+        const slots = repair ? "Include one slot per file, null for unchanged. Make at least one edit." :
+          "Include exactly one edit per supplied file.";
+        return boundary + 'Return only JSON {"edits":[{"path":"exact file path","before":"unique nonempty exact substring","after":"different literal replacement"}]}. ' +
+          slots + " Use input order, no extra keys. Keep the entire answer within 8192 UTF-8 bytes.";
       }
       ensure(Array.isArray(files) && files[0]?.path && typeof files[0].text === "string");
       return boundary + 'Propose one literal edit to the supplied file. Return only JSON {"path":"exact file path","before":"unique nonempty exact substring","after":"different replacement"}.';
@@ -42,9 +46,11 @@ export function rolePrompt(role, files) {
       let task = "Independently assess the proposed literal replacement in proposal against the original text and question.";
       if (files?.length !== 1) {
         const actual = Object.hasOwn(files?.[0] ?? {}, "originalText");
-        checkFiles(files, actual ? "originalText" : "proposal");
+        checkFiles(files, actual ? "originalText" : "proposal", repair);
+        if (repair) ensure(!actual && files.some(file => file.proposal !== null));
         task = actual ? "Independently compare each full originalText (before) with text (actual disk after)." :
           "Independently compare each full original text with the full result of its proposed literal replacement in proposal.";
+        if (repair) task += " A null proposal means unchanged.";
         task += " Assess the question and cross-file consistency. Make no claims beyond the supplied scope.";
       }
       return boundary + task + ' Give advisory review only. Return only JSON {"verdict":"PASS","findings":[]} or {"verdict":"FAIL","findings":["concrete issue with location and impact"]}. Limit to 8 plain text findings of 1024 UTF-8 bytes each.';
@@ -69,7 +75,7 @@ export function applyProposal(file, { path, before, after }) {
   return candidate;
 }
 
-export function roleAnswer(role, text, files) {
+export function roleAnswer(role, text, files, repair = false) {
   ensure(plain(text, 8192) && text.trim());
   if (role === "explore") return text;
   let value;
@@ -88,8 +94,14 @@ export function roleAnswer(role, text, files) {
     } else {
       checkFiles(files);
       ensure(shape(value, ["edits"]) && Array.isArray(value.edits) &&
-        value.edits.length === files.length && keyCount === 1 + 3 * files.length);
-      value.edits.forEach((edit, index) => checkEdit(files[index], edit));
+        value.edits.length === files.length);
+      let changed = 0;
+      value.edits.forEach((edit, index) => {
+        if (repair && edit === null) return;
+        checkEdit(files[index], edit);
+        changed++;
+      });
+      ensure(changed > 0 && keyCount === 1 + 3 * changed);
     }
   } else {
     ensure(role === "reviewer" && keyCount === 2 && shape(value, ["verdict", "findings"]));

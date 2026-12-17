@@ -104,7 +104,8 @@ function disclosure(cwd, file, proposal) {
 export async function confirmBatch(ctx, candidate, signal, check, verifyScope) {
   const written = [];
   try {
-    const { plan, originals, proposal, owner, issue } = candidate;
+    const { plan, proposal, owner, issue } = candidate;
+    const originals = candidate.preimage ?? candidate.originals;
     const cwd = owner.scope.cwd;
     const paths = plan.files;
     const count = paths.length;
@@ -117,17 +118,20 @@ export async function confirmBatch(ctx, candidate, signal, check, verifyScope) {
     active();
     const cli = metadataExecutable(cwd);
     const files = plan.capture();
-    const edits = proposal.edits.map(edit => ({ ...edit }));
+    const edits = proposal.edits.map(edit => candidate.repair && edit === null ? null : { ...edit });
+    const changed = edits.flatMap((edit, index) => edit ? [index] : []);
+    ensure(changed.length > 0);
     const outputs = files.map((file, i) => {
       ensure(file.path === originals[i].path && file.text === originals[i].text);
       plan.withTarget(cli, undefined, i);
-      return applyProposal(file, edits[i]);
+      return edits[i] === null ? file.text : applyProposal(file, edits[i]);
     });
     checkOutputs(outputs);
     await verifyScope();
-    for (const [i, file] of files.entries()) {
+    for (const [slot, i] of changed.entries()) {
       active();
-      const accepted = await consent(ctx, `Phasegent: issue #${issue}, overwrite file ${i + 1}/${count}?`, [
+      const file = files[i];
+      const accepted = await consent(ctx, `Phasegent: issue #${issue}, overwrite file ${slot + 1}/${changed.length}?`, [
         "Advisory PASS only. No writes until ALL files approved. Not a Git operation.",
         "Individual atomic renames only. Partial application possible. No rollback.",
         "No protection against concurrent writers at final rename. Stop other writers first.",
@@ -141,21 +145,25 @@ export async function confirmBatch(ctx, candidate, signal, check, verifyScope) {
       plan.withTarget(cli, visit, i);
     }
     const stages = [];
-    function stageAll(i) {
-      if (i < count) {
+    function stageAll(slot) {
+      if (slot < changed.length) {
+        const i = changed[slot];
         original(i, target => stage(target, outputs[i], cli, staged => {
-          stages.push(staged);
-          stageAll(i + 1);
+          stages[i] = staged;
+          stageAll(slot + 1);
         }));
         return;
       }
-      for (const [index, staged] of stages.entries()) {
-        for (let j = count - 1; j >= index; j--) {
-          stages[j].verify();
+      for (const index of changed) {
+        for (let j = count - 1; j >= 0; j--) {
+          if (j <= index && edits[j] !== null) continue;
+          stages[j]?.verify();
           original(j);
         }
+        stages[index].verify();
+        original(index);
         active();
-        staged.commit();
+        stages[index].commit();
         written.push(paths[index]);
       }
     }
@@ -163,9 +171,12 @@ export async function confirmBatch(ctx, candidate, signal, check, verifyScope) {
     await verifyScope();
     stageAll(0);
     active();
-    const after = prepareSnapshot(cwd, paths, signal).capture();
+    const appliedPlan = prepareSnapshot(cwd, paths);
+    edits.forEach((edit, i) => { if (edit === null) original(i); });
+    const after = appliedPlan.capture();
     ensure(after.every((file, i) => file.text === outputs[i]));
-    return { state: "applied", written };
+    active();
+    return { state: "applied", written, appliedPlan };
   } catch {
     return { state: written.length ? "partial" : "failed", written };
   }

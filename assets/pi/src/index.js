@@ -20,12 +20,15 @@ export default function phasegent(pi) {
     delegation.clear();
     identity.cancelPending();
   });
+  const usage = "status|authorize|revoke|cancel|isolate <issue>|apply <proposalId>|check <proposalId> <cargo-build|cargo-test|bun-test>|repair <proposalId> <diagnosis (no secrets or raw output)>|history";
   pi.registerCommand("phasegent", {
-    description: "Phasegent: status (default), authorize, revoke, cancel, isolate <issue>, apply <proposalId>",
+    description: `Phasegent (default status): ${usage}`,
     async handler(args, ctx) {
       const action = args.trim();
+      const check = /^check ([a-f0-9-]{36}) (cargo-build|cargo-test|bun-test)$/.exec(action);
+      const repair = /^repair ([a-f0-9-]{36}) (.{1,256})$/.exec(args);
       let message = "";
-      if (hostConflict(ctx)) {
+      if (!delegation.refresh(ctx)) {
         revoke();
         message = "Conflicting host identity. ";
       } else if (action === "authorize") {
@@ -52,8 +55,16 @@ export default function phasegent(pi) {
         ctx.ui.notify(applied ? "Proposal applied to one file." : "Application declined or unavailable. Check /phasegent status.",
           applied ? "info" : "warning");
         return;
+      } else if (action === "history") {
+        ctx.ui.notify(delegation.history(ctx), "info");
+        return;
+      } else if (check || repair) {
+        const notice = check ? await delegation.checkBatch(check[1], check[2], ctx) :
+          await delegation.repair(repair[1], repair[2], ctx);
+        ctx.ui.notify(notice.message, notice.level);
+        return;
       } else if (action && action !== "status") {
-        message = "Use /phasegent [status|authorize|revoke|cancel|isolate <issue>|apply <proposalId>]. ";
+        message = `Use /phasegent [${usage}]. `;
       }
       const status = identity.isAuthorized(ctx) ? "authorized" : "not authorized";
       ctx.ui.notify(
