@@ -422,7 +422,7 @@ fn closure_of(
 ) -> IssueClosure {
     if record.issue_numbers().is_empty() {
         return IssueClosure::Unattributed(
-            "the directory has no associated issue to prove closed".to_owned(),
+            "the directory has no associated issue to prove closed; inspect worktree probe and branch history before establishing ownership".to_owned(),
         );
     }
     for task in &record.tasks {
@@ -448,29 +448,31 @@ fn closure_of(
         }
     }
     for issue in &record.legacy_issues {
-        let verdict =
-            if issue.provider.is_empty() || issue.project.is_empty() || issue.external_id == 0 {
-                // No recorded provenance: the invocation's default or explicit
-                // provider is not historical ownership, so keep before any read.
-                IssueClosure::Unattributed(format!(
-                    "issue {} has no corroborated provider/project/instance provenance",
-                    issue.issue
-                ))
-            } else {
-                match crate::worktree::WorktreeScope::new(
-                    &issue.provider,
-                    &issue.project,
-                    issue.external_id,
-                ) {
-                    Ok(worktree_scope) => {
-                        source.scoped_closure(scope.repo_path, issue.issue, Some(&worktree_scope))
-                    }
-                    Err(_) => IssueClosure::Unattributed(format!(
-                        "issue {} legacy scope evidence is not canonical",
-                        issue.issue
-                    )),
+        let verdict = if issue.provider.is_empty()
+            || issue.project.is_empty()
+            || issue.external_id == 0
+        {
+            // No recorded provenance: the invocation's default or explicit
+            // provider is not historical ownership, so keep before any read.
+            IssueClosure::Unattributed(format!(
+                "issue {} has no corroborated provider/project/instance provenance; verify the original task and repository before retrying",
+                issue.issue
+            ))
+        } else {
+            match crate::worktree::WorktreeScope::new(
+                &issue.provider,
+                &issue.project,
+                issue.external_id,
+            ) {
+                Ok(worktree_scope) => {
+                    source.scoped_closure(scope.repo_path, issue.issue, Some(&worktree_scope))
                 }
-            };
+                Err(_) => IssueClosure::Unattributed(format!(
+                    "issue {} legacy scope evidence is not canonical",
+                    issue.issue
+                )),
+            }
+        };
         if !verdict.is_closed() {
             return verdict.safe_lookup_failure();
         }

@@ -21,11 +21,10 @@
 //! the whole answer invalid. The caller then keeps the directory, because an
 //! unreadable host is not an empty active set.
 
-use std::collections::BTreeSet;
 use std::path::Path;
 
 use crate::worktree::opencode::OpenCodeApi;
-use crate::worktree::{bounded, same_directory};
+use crate::worktree::same_directory;
 
 /// A complete, validated view of the connected service's running sessions,
 /// reduced to `(id, reported directory)` pairs.
@@ -38,38 +37,7 @@ impl RunningSnapshot {
     /// reason the caller keeps the directory with; a caller must never read an
     /// `Err` as vacancy.
     pub(crate) fn capture(api: &dyn OpenCodeApi) -> Result<Self, String> {
-        let ids = api.active_sessions().map_err(|error| {
-            format!(
-                "the running-session query failed: {}",
-                bounded(&error.message)
-            )
-        })?;
-        let mut seen: BTreeSet<String> = BTreeSet::new();
-        let mut locations: Vec<(String, String)> = Vec::with_capacity(ids.len());
-        for id in ids {
-            if !seen.insert(id.clone()) {
-                continue;
-            }
-            let session = api.session(&id).map_err(|error| {
-                format!(
-                    "running session '{id}' could not be located: {}",
-                    bounded(&error.message)
-                )
-            })?;
-            if session.id != id {
-                return Err(format!(
-                    "the host answered for running session '{id}' with a different session '{}'",
-                    bounded(&session.id)
-                ));
-            }
-            let directory = Path::new(&session.directory);
-            if !directory.is_absolute() {
-                return Err(format!(
-                    "running session '{id}' reported a non-absolute directory"
-                ));
-            }
-            locations.push((id, session.directory));
-        }
+        let locations = crate::lifecycle::cleanup::sessions::running_sessions(api)?;
         Ok(Self { locations })
     }
 

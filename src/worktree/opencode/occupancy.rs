@@ -46,6 +46,13 @@ pub(crate) fn all_sessions(api: &dyn OpenCodeApi) -> Result<Vec<LocatedSession>,
             directory: String::new(),
             cursor: cursor.clone(),
         })?;
+        if page.sessions.len() > super::api::MAX_PAGE_SIZE
+            || collected.len() + page.sessions.len() > 5000
+        {
+            return Err(ApiError::plain(
+                "session list exceeded the occupancy row budget",
+            ));
+        }
         collected.extend(page.sessions);
         match page.next_cursor {
             None => return Ok(collected),

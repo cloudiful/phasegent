@@ -158,7 +158,7 @@ pub(super) fn run_sync_scopes(
                 report.not_closed += 1;
                 continue;
             }
-            let entry = if mode == SyncMode::Clean {
+            let entry = if mode != SyncMode::Report {
                 let context = match CleanupContext::load(storage, &scope.repo_identity) {
                     Ok(context) => context,
                     Err(reason) => {
@@ -185,7 +185,11 @@ pub(super) fn run_sync_scopes(
                 let outcome = cleanup_closed_issue_worktrees_in_context(
                     runner,
                     &inventory,
-                    CleanupMode::Sync,
+                    if mode == SyncMode::Acquire {
+                        CleanupMode::Acquire
+                    } else {
+                        CleanupMode::Sync
+                    },
                     Some(storage),
                     context,
                     cleanup_root,

@@ -218,14 +218,22 @@ pending-question request on the human's behalf or fabricate a human response.
   `Resolved`, not `Closed`. Later authorized delivery appends to the same
   original issue without a new issue or reopen. A cross-project close needs the
   project override.
+- After verifying a required merge and acceptance, check the exact task,
+  provider and remote state. For an already-closed Forgejo issue run
+  `phasegent issue close N` in the task repository: the closed path leaves
+  remote state unchanged and still runs guarded local cleanup. Repeat this
+  on authorized retry after the blocker clears. For other already-closed
+  providers leave remote state alone. Use only the current session identity.
+  Report retained directories and blockers. A subsequent authorized worktree
+  acquire with sync enabled retries idle relocation for closed durable tasks
+  outside the current checkout. Ordinary `issue sync` cannot move sessions.
 - A successful close runs the guarded worktree cleanup — returning the idle
   members of each candidate's session family to the verified main checkout before
   anything is removed when the host can confirm it — and then
   best-effort restores the captured pre-issue branch in the verified main
   checkout plus its own configured upstream when every safety gate holds.
-  Restoration skips or warns without changing the close result; repeat close
-  retries only an incomplete upstream update and is a no-op after completion or
-  a terminal no-upstream result.
+  Restoration skips or warns without changing the close result. Repeat close
+  retries guarded cleanup; the upstream update runs only if incomplete.
 
 ## Git delivery
 

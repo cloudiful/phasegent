@@ -358,6 +358,7 @@ pub(crate) struct CloseRestoreParams<'a> {
     pub project: Option<&'a str>,
     pub issue_number: u64,
     pub session: Option<&'a str>,
+    pub operator: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -873,6 +874,18 @@ fn main_gates(params: &CloseRestoreParams<'_>, expected_branch: &str) -> Result<
         })?;
     let occupants = occupants_of_directory(params.api, &params.target.main_checkout)
         .map_err(|error| format!("could not read complete host occupancy: {}", error.message))?;
+    if params.operator
+        && params
+            .api
+            .active_sessions()
+            .map_err(|error| error.message)?
+            .iter()
+            .any(|id| id == session)
+    {
+        return Err(
+            "the supplied OpenCode session is running; retry after it becomes idle".to_owned(),
+        );
+    }
     if let Some(other) = occupants.iter().find(|occupant| occupant.id != session) {
         return Err(format!(
             "OpenCode session '{}' is still hosted in the main checkout",

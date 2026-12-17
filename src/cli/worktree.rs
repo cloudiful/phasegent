@@ -205,8 +205,13 @@ pub(crate) fn execute_worktree_scoped(
     if caller.is_orchestrator_authorized()
         && let Some((operation, repo)) = command.sync_taxi()
     {
-        let (warnings, setup) =
-            crate::cli::issue::sync::taxi_sync_scoped(credential, context, repo, &runner);
+        let (warnings, setup) = crate::cli::issue::sync::taxi_sync_scoped(
+            credential,
+            context,
+            repo,
+            &runner,
+            matches!(command, WorktreeCommand::Acquire { .. }),
+        );
         sync_setup = setup;
         for warning in warnings {
             super::report_local_warnings(operation, Some(warning));

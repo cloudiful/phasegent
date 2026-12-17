@@ -50,7 +50,7 @@ mod tests;
 #[allow(unused_imports)]
 pub(crate) use api::{
     ApiError, Inventory, ListRequest, LocatedSession, MAX_PAGE_SIZE, OpenCodeApi,
-    ProcessOpenCodeApi, SessionPage,
+    ProcessOpenCodeApi, SessionPage, SessionRead,
 };
 #[allow(unused_imports)]
 pub(crate) use occupancy::{

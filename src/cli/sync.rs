@@ -77,6 +77,7 @@ impl engine::TaskProviderResolver for RoleTaskProviderResolver {
 pub(crate) enum SyncMode {
     /// Run the guarded cleanup for the closed issue.
     Clean,
+    Acquire,
     /// Classify the same candidates and write nothing.
     Report,
 }
@@ -84,7 +85,7 @@ pub(crate) enum SyncMode {
 impl SyncMode {
     fn as_str(self) -> &'static str {
         match self {
-            Self::Clean => "clean",
+            Self::Clean | Self::Acquire => "clean",
             Self::Report => "report",
         }
     }
@@ -343,6 +344,7 @@ pub(crate) fn taxi_sync_seeded(role: Role, repo: Option<&str>) -> (Vec<String>, 
         &crate::cli::provider_context::ProviderContext::default(),
         repo,
         &ProcessWorktreeRunner::new(),
+        false,
     )
 }
 
@@ -355,6 +357,7 @@ pub(crate) fn taxi_sync_scoped(
     context: &crate::cli::provider_context::ProviderContext,
     repo: Option<&str>,
     runner: &dyn crate::worktree::WorktreeRunner,
+    acquire: bool,
 ) -> (Vec<String>, Option<SyncSetup>) {
     let storage = match crate::infra::storage::Storage::open() {
         Ok(storage) => storage,
@@ -367,7 +370,7 @@ pub(crate) fn taxi_sync_scoped(
         Some(raw) => PathBuf::from(raw),
         None => std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
     };
-    taxi_sync_in(role, context, runner, storage, &cwd, || {
+    taxi_sync_in(role, context, runner, storage, &cwd, acquire, || {
         let provider = context.resolve(role)?;
         let scope = crate::providers::index_store::provider_scope(&provider)
             .ok()
@@ -385,6 +388,7 @@ pub(crate) fn taxi_sync_in<G, R>(
     runner: &dyn crate::worktree::WorktreeRunner,
     storage: crate::infra::storage::Storage,
     cwd: &Path,
+    acquire: bool,
     resolve_provider: R,
 ) -> (Vec<String>, Option<SyncSetup>)
 where
@@ -436,9 +440,32 @@ where
         },
         runner,
         &mut setup,
-        SyncMode::Clean,
+        if acquire {
+            SyncMode::Acquire
+        } else {
+            SyncMode::Clean
+        },
         false,
     ) {
+        Ok(report) if acquire => {
+            let mut warnings = report.taxi_warnings();
+            warnings.extend(
+                report
+                    .issues
+                    .iter()
+                    .filter(|issue| issue.cleaned == 0)
+                    .flat_map(|issue| {
+                        issue
+                            .warnings
+                            .iter()
+                            .chain(issue.directories.iter().filter_map(|d| d.reason.as_ref()))
+                    })
+                    .chain(report.skipped_repos.iter().map(|repo| &repo.reason))
+                    .take(5)
+                    .map(|reason| bounded(reason)),
+            );
+            warnings
+        }
         Ok(report) => report.taxi_warnings(),
         Err(error) => vec![bounded(&format!("sync skipped: {}", error_json(&error)))],
     };

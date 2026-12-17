@@ -392,15 +392,42 @@ impl IssueStateSource for TimedIssueStateSource<'_> {
 pub(crate) struct TimedOpenCodeApi<'a> {
     inner: &'a dyn OpenCodeApi,
     timing: &'a TimingStats,
+    preview: std::cell::OnceCell<Result<Vec<LocatedSession>, ApiError>>,
 }
 
 impl<'a> TimedOpenCodeApi<'a> {
     pub(crate) fn new(inner: &'a dyn OpenCodeApi, timing: &'a TimingStats) -> Self {
-        Self { inner, timing }
+        Self {
+            inner,
+            timing,
+            preview: Default::default(),
+        }
     }
 }
 
 impl OpenCodeApi for TimedOpenCodeApi<'_> {
+    fn preview_listing(&self) -> Option<Result<Vec<LocatedSession>, ApiError>> {
+        Some(
+            self.preview
+                .get_or_init(|| crate::worktree::host::all_sessions(self))
+                .clone(),
+        )
+    }
+
+    fn session_batch(&self, ids: &[String]) -> Vec<crate::worktree::opencode::SessionRead> {
+        for _ in ids {
+            self.timing
+                .log_operation(EventKind::OperationStart, HOST_GET, None);
+        }
+        let reads = self.inner.session_batch(ids);
+        for (_, duration) in &reads {
+            record(self.timing.operations.borrow_mut(), HOST_GET, *duration);
+            self.timing
+                .log_operation(EventKind::OperationEnd, HOST_GET, Some(millis(*duration)));
+        }
+        reads
+    }
+
     fn refresh_repository_worktrees(&self, main_checkout: &Path) -> Result<(), ApiError> {
         self.timing.measure_operation("host_inventory", || {
             self.inner.refresh_repository_worktrees(main_checkout)

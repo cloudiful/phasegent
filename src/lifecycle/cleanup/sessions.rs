@@ -155,7 +155,11 @@ pub(crate) fn finalize_family_with(
     // One complete, unfiltered listing answers both questions: it is the
     // superset a "this directory is free" claim is checked against, and the
     // same rows are then filtered by candidate path for occupant handling.
-    let listing = match all_sessions(api) {
+    let listing = match (mode == CleanupMode::Preview)
+        .then(|| api.preview_listing())
+        .flatten()
+        .unwrap_or_else(|| all_sessions(api))
+    {
         Ok(listing) => listing,
         Err(error) => return FamilyOutcome::Keep(incomplete(&error)),
     };
@@ -564,8 +568,8 @@ struct LocatedRoots {
 fn locate_roots(api: &dyn HostApi, roots: &[String]) -> Result<LocatedRoots, String> {
     let mut located = Vec::with_capacity(roots.len());
     let mut absent = Vec::new();
-    for id in roots {
-        match api.session(id) {
+    for (id, answer) in session_reads(api, roots) {
+        match answer {
             Ok(session) if session.id != *id => {
                 return Err(format!(
                     "the host answered for OpenCode session '{id}' with a different session '{}'",
@@ -593,26 +597,27 @@ fn locate_roots(api: &dyn HostApi, roots: &[String]) -> Result<LocatedRoots, Str
 
 /// The connected service's currently running sessions and their reported
 /// locations. Only a complete, self-consistent answer is usable.
-fn running_sessions(api: &dyn HostApi) -> Result<Vec<(String, String)>, String> {
+pub(crate) fn running_sessions(api: &dyn HostApi) -> Result<Vec<(String, String)>, String> {
     let ids = api.active_sessions().map_err(|error| {
         format!(
             "the running-session query failed: {}",
             crate::lifecycle::bounded(&error.message)
         )
     })?;
-    let mut seen: BTreeSet<String> = BTreeSet::new();
+    let mut seen = BTreeSet::new();
+    let ids: Vec<_> = ids
+        .into_iter()
+        .filter(|id| seen.insert(id.clone()))
+        .collect();
     let mut locations: Vec<(String, String)> = Vec::with_capacity(ids.len());
-    for id in ids {
-        if !seen.insert(id.clone()) {
-            continue;
-        }
-        let session = api.session(&id).map_err(|error| {
+    for (id, answer) in session_reads(api, &ids) {
+        let session = answer.map_err(|error| {
             format!(
                 "running session '{id}' could not be located: {}",
                 crate::lifecycle::bounded(&error.message)
             )
         })?;
-        if session.id != id {
+        if session.id != *id {
             return Err(format!(
                 "the host answered for running session '{id}' with a different session '{}'",
                 crate::lifecycle::bounded(&session.id)
@@ -623,9 +628,27 @@ fn running_sessions(api: &dyn HostApi) -> Result<Vec<(String, String)>, String> 
                 "running session '{id}' reported a non-absolute directory"
             ));
         }
-        locations.push((id, session.directory));
+        locations.push((id.clone(), session.directory));
     }
     Ok(locations)
+}
+
+fn session_reads<'a>(
+    api: &'a dyn HostApi,
+    ids: &'a [String],
+) -> impl Iterator<Item = (&'a String, Result<LocatedSession, ApiError>)> {
+    ids.chunks(4).flat_map(move |chunk| {
+        let mut reads = api.session_batch(chunk).into_iter();
+        chunk.iter().map(move |id| {
+            (
+                id,
+                reads
+                    .next()
+                    .map(|r| r.0)
+                    .unwrap_or_else(|| Err(ApiError::plain("incomplete session lookup"))),
+            )
+        })
+    })
 }
 
 /// The reason a directory that still hosts one of our sessions is kept.

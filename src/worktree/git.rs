@@ -354,6 +354,13 @@ pub fn worktree_remove(
 /// caller can decide whether dirty / unknown should block prune.
 #[allow(dead_code)]
 pub fn is_clean(runner: &dyn WorktreeRunner, worktree_path: &Path) -> Result<bool, WorktreeError> {
+    Ok(porcelain(runner, worktree_path)?.trim().is_empty())
+}
+
+pub(crate) fn porcelain(
+    runner: &dyn WorktreeRunner,
+    worktree_path: &Path,
+) -> Result<String, WorktreeError> {
     let output = runner.run(&["status", "--porcelain"], worktree_path)?;
     if output.status != 0 {
         return Err(WorktreeError::new(
@@ -361,7 +368,7 @@ pub fn is_clean(runner: &dyn WorktreeRunner, worktree_path: &Path) -> Result<boo
             format!("git status failed with exit status {}", output.status),
         ));
     }
-    Ok(output.stdout.trim().is_empty())
+    Ok(output.stdout)
 }
 
 /// `git symbolic-ref --quiet --short HEAD` wrapper used by the
