@@ -92,7 +92,12 @@ pub fn status_to_agent_role(status_name: &str) -> (&'static str, bool) {
     let lowered = status_name.to_ascii_lowercase();
     if lowered.contains("test") || lowered.contains("qa") || lowered.contains("review") {
         ("reviewer", false)
-    } else if lowered.contains("progress") || lowered.contains("dev") || lowered.contains("impl") {
+    } else if lowered.contains("progress")
+        || lowered.contains("dev")
+        || lowered.contains("impl")
+        || crate::providers::redmine::model::canonical_status_name(status_name)
+            == Some("Changes Requested")
+    {
         ("executor", false)
     } else {
         ("executor", true)
