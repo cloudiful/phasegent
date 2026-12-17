@@ -11,6 +11,7 @@ pub mod jira;
 pub mod linear;
 pub mod local;
 pub mod redmine;
+pub(crate) mod scope;
 
 use crate::policy::Capability;
 

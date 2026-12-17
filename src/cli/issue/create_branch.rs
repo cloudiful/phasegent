@@ -115,9 +115,7 @@ pub(crate) fn report_create_branch_links(params: &CreateBranchLinks<'_>) {
                                 explicit_repository: *repository,
                                 session: *session,
                                 foreign_state: Some(&occupancy),
-                                host_api: Some(
-                                    &crate::worktree::opencode::ProcessOpenCodeApi::new(),
-                                ),
+                                host_api: Some(&crate::worktree::host::production()),
                             },
                         )
                         .warning(),

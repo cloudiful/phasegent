@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use crate::infra::diag_log::RunCounts;
 use crate::lifecycle::cleanup::target::resolve_main_checkout;
-use crate::worktree::opencode::{Inventory, OpenCodeApi, cache_base_dir, projects};
+use crate::worktree::host::{HostApi, Inventory, cache_base_dir, projects};
 use crate::worktree::probe::path_absent;
 use crate::worktree::{RawOutputRunner, compute_fingerprint, repo_identity, same_directory};
 
@@ -18,7 +18,7 @@ pub(super) struct Pass {
 impl Pass {
     pub(super) fn after_removal(
         &mut self,
-        api: &dyn OpenCodeApi,
+        api: &dyn HostApi,
         main: Result<&Path, &str>,
         identity: &str,
     ) {
@@ -37,7 +37,7 @@ impl Pass {
 
     pub(super) fn finish(
         self,
-        api: &dyn OpenCodeApi,
+        api: &dyn HostApi,
         filter: Option<&str>,
         dry: bool,
         mut counts: RunCounts,

@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use crate::branch_links::{read_origin_url, resolve_repo_key};
 use crate::git_runner::GitRunner;
 use crate::infra::storage::Storage;
-use crate::worktree::opencode::{OpenCodeApi, occupants_of_directory};
+use crate::worktree::host::{HostApi, occupants_of_directory};
 use crate::worktree::{WorktreeRunner, bounded};
 
 #[path = "restore/git.rs"]
@@ -352,7 +352,7 @@ pub(crate) struct CloseRestoreParams<'a> {
     pub storage: &'a Storage,
     pub git: &'a dyn GitRunner,
     pub worktree: &'a dyn WorktreeRunner,
-    pub api: &'a dyn OpenCodeApi,
+    pub api: &'a dyn HostApi,
     pub target: &'a CloseTarget,
     pub provider: Option<&'a str>,
     pub project: Option<&'a str>,
@@ -867,7 +867,7 @@ fn main_gates(params: &CloseRestoreParams<'_>, expected_branch: &str) -> Result<
         .session
         .map(str::trim)
         .filter(|session| !session.is_empty())
-        .filter(|session| crate::worktree::opencode::is_opencode_session(session))
+        .filter(|session| crate::worktree::host::owns_session(session))
         .ok_or_else(|| {
             "close has no OpenCode session identity; occupancy cannot be verified".to_owned()
         })?;

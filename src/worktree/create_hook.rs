@@ -61,7 +61,7 @@ pub(crate) fn auto_acquire_after_create_scoped(
     };
     let repo_path = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let runner = ProcessWorktreeRunner::new();
-    let host_api = crate::worktree::opencode::ProcessOpenCodeApi::new();
+    let host_api = crate::worktree::host::production();
     let options = AcquireOptions {
         cache_base: None,
         isolate: false,

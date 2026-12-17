@@ -3,7 +3,7 @@ import {
   BROKER_ADDR_ENV,
   BROKER_TOKEN_ENV,
   createIdentityBroker,
-} from "../../opencode/src/broker.js";
+} from "../../shared/broker.js";
 
 function nonblank(value) {
   return typeof value === "string" && value.trim().length > 0;

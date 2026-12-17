@@ -948,7 +948,7 @@ pub(crate) fn execute_issue_with_caller(
                                     let git = crate::git_runner::ProcessGitRunner::in_directory(
                                         &target.main_checkout,
                                     );
-                                    let api = crate::worktree::opencode::ProcessOpenCodeApi::new();
+                                    let api = crate::worktree::host::production();
                                     let runner = crate::worktree::ProcessWorktreeRunner::new();
                                     for warning in crate::lifecycle::restore::restore_on_close(
                                         &crate::lifecycle::restore::CloseRestoreParams {

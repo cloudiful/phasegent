@@ -26,7 +26,7 @@
 // class and never echoes a value or token.
 
 import { agentRole, isSubagentSession } from "./roles.js";
-import { BROKER_ADDR_ENV, BROKER_TOKEN_ENV } from "./broker.js";
+import { BROKER_ADDR_ENV, BROKER_TOKEN_ENV } from "../../shared/broker.js";
 import { MANAGED_ROLE_ENV, MANAGED_SESSION_ENV } from "./managed-env.js";
 import {
   maskQuoted,

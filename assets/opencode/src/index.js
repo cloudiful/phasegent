@@ -76,7 +76,7 @@ import {
   directoryMatchesBinding,
 } from "./binding.js";
 import { rewritePhasegentCommand } from "./command.js";
-import { createIdentityBroker, BROKER_ADDR_ENV, BROKER_TOKEN_ENV } from "./broker.js";
+import { createIdentityBroker, BROKER_ADDR_ENV, BROKER_TOKEN_ENV } from "../../shared/broker.js";
 import { discoverWorktreeForSession, ensureSessionWorktree } from "./discovery.js";
 import { createPromptHook, createRedirectHook } from "./hook.js";
 import {

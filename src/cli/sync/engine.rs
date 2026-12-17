@@ -16,7 +16,7 @@ use crate::lifecycle::cleanup::{
 };
 use crate::providers::api::PhasegentError;
 use crate::providers::{IssueProvider, IssueSummary};
-use crate::worktree::opencode::ProcessOpenCodeApi;
+use crate::worktree::host::production;
 use crate::worktree::{WorktreeError, WorktreeRunner};
 
 use super::scopes::{IntoProviderError, RepoScope, resolve_scopes};
@@ -103,7 +103,7 @@ pub(super) fn run_sync_scopes(
 ) -> Result<SyncReport, PhasegentError> {
     let mut report = SyncReport::new(mode, all);
     report.skipped_repos = skipped;
-    let api = ProcessOpenCodeApi::new();
+    let api = production();
     for scope in scopes {
         let surviving_main = std::cell::OnceCell::new();
         let inventory = candidate::DeferredInventory {

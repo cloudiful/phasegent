@@ -260,7 +260,7 @@ fn execute_acquire_at_scoped(
         }
     };
     crate::output::progress::stage("worktree acquire: preparing the scoped worktree");
-    let host_api = crate::worktree::opencode::ProcessOpenCodeApi::new();
+    let host_api = crate::worktree::host::production();
     let options = crate::worktree::AcquireOptions {
         cache_base: None,
         isolate,
@@ -362,7 +362,7 @@ pub(crate) fn execute_acquire_at(
         }
     };
     crate::output::progress::stage("worktree acquire: preparing the worktree");
-    let host_api = crate::worktree::opencode::ProcessOpenCodeApi::new();
+    let host_api = crate::worktree::host::production();
     let options = crate::worktree::AcquireOptions {
         cache_base: None,
         isolate,

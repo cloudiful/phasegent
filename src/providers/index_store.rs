@@ -99,51 +99,14 @@ pub fn provider_scope(
     dispatcher: &crate::providers::ProviderDispatcher,
 ) -> Result<IssueIndexScope, crate::providers::api::PhasegentError> {
     use crate::providers::api::PhasegentError;
-    match dispatcher {
-        crate::providers::ProviderDispatcher::Redmine(provider) => {
-            let project = provider
-                .config
-                .project_id
-                .as_deref()
-                .filter(|v| !v.trim().is_empty())
-                .ok_or_else(|| {
-                    PhasegentError::config(
-                        "Redmine project id is required for issue index operations; use --project-id",
-                    )
-                })?;
-            Ok(IssueIndexScope {
-                source: "redmine".to_owned(),
-                project: project.trim().to_owned(),
-            })
-        }
-        crate::providers::ProviderDispatcher::Forgejo(provider) => {
-            IssueIndexScope::new("forgejo", provider.repository_scope())
-                .map_err(PhasegentError::config)
-        }
-        crate::providers::ProviderDispatcher::Gitea(provider) => {
-            IssueIndexScope::new("gitea", provider.repository_scope())
-                .map_err(PhasegentError::config)
-        }
-        crate::providers::ProviderDispatcher::Jira(provider) => {
-            IssueIndexScope::new("jira", provider.project_scope()).map_err(PhasegentError::config)
-        }
-        crate::providers::ProviderDispatcher::Linear(provider) => {
-            IssueIndexScope::new("linear", provider.team_id()).map_err(PhasegentError::config)
-        }
-        crate::providers::ProviderDispatcher::Github(provider) => {
-            IssueIndexScope::new("github", provider.repository_scope())
-                .map_err(PhasegentError::config)
-        }
-        crate::providers::ProviderDispatcher::Gitlab(provider) => {
-            IssueIndexScope::new("gitlab", provider.repository_scope())
-                .map_err(PhasegentError::config)
-        }
-        // Local backend warms under a stable local scope.
-        crate::providers::ProviderDispatcher::Local(_) => Ok(IssueIndexScope {
-            source: "local".to_owned(),
-            project: "default".to_owned(),
-        }),
-    }
+    let (source, project) = super::scope::resolved_scope(dispatcher)
+        .filter(|(source, project)| *source != "redmine" || !project.trim().is_empty())
+        .ok_or_else(|| {
+            PhasegentError::config(
+                "Redmine project id is required for issue index operations; use --project-id",
+            )
+        })?;
+    IssueIndexScope::new(source, project).map_err(PhasegentError::config)
 }
 
 /// Derive a stable scope from explicit CLI args without any provider
