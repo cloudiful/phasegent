@@ -17,12 +17,20 @@ mod create_branch;
 #[path = "sync.rs"]
 pub(crate) mod sync;
 
-fn remote_only_repository(kind: ProviderKind, repository: Option<&str>) -> bool {
-    if !matches!(
-        kind,
-        ProviderKind::Github | ProviderKind::Forgejo | ProviderKind::Gitea | ProviderKind::Gitlab
-    ) || repository.is_none()
-    {
+fn remote_only_repository(
+    kind: ProviderKind,
+    context: &super::provider_context::ProviderContext,
+) -> bool {
+    let scoped = match kind {
+        ProviderKind::Github
+        | ProviderKind::Forgejo
+        | ProviderKind::Gitea
+        | ProviderKind::Gitlab => context.repository.is_some(),
+        ProviderKind::Redmine => context.project_id.is_some(),
+        ProviderKind::Linear | ProviderKind::Jira => true,
+        ProviderKind::Local => false,
+    };
+    if !scoped {
         return false;
     }
     let Ok(cwd) = std::env::current_dir() else {
@@ -463,7 +471,8 @@ pub(crate) fn execute_issue_with_caller(
                     // issue; it reports an actionable adoption warning.
                     let mut created_task: Option<crate::task_identity::TaskBinding> = None;
                     match super::task_route::persist_created_issue(&provider, summary.number) {
-                        Ok((_, false)) if remote_only_repository(provider_kind, repository) => {}
+                        Ok((_, false)) if remote_only_repository(provider_kind, &route_context) => {
+                        }
                         Ok((binding, repo_associated)) => {
                             super::report_local_warnings(
                                 "issue create",
@@ -833,8 +842,10 @@ pub(crate) fn execute_issue_with_caller(
                     // unscoped compatibility pass, because its history may
                     // carry NULL scope that the scoped pass cannot prove; a
                     // routed close never runs that pass and stays exact-only.
+                    let remote_only = scoped_release.is_some()
+                        && remote_only_repository(provider_kind, &route_context);
                     if let Some(scope) = scoped_release.as_ref()
-                        && !remote_only_repository(provider_kind, repository)
+                        && !remote_only
                     {
                         let closure = match &routed_task {
                             Some(_) => {
@@ -876,7 +887,7 @@ pub(crate) fn execute_issue_with_caller(
                     // The guarded legacy pass only covers history without a
                     // durable task; it never runs for a routed close, whose
                     // exact scope is the whole ownership claim.
-                    if legacy_numeric_leases && routed_task.is_none() {
+                    if legacy_numeric_leases && routed_task.is_none() && !remote_only {
                         let closure = crate::cli::issue_closure::CurrentIssueClosure::new_context(
                             &repo_path,
                             role,
