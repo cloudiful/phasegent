@@ -125,6 +125,7 @@ fn timer_name(command: &TimerCommand) -> &'static str {
 
 fn worktree_name(command: &WorktreeCommand) -> &'static str {
     match command {
+        WorktreeCommand::Handoff { .. } => "handoff",
         WorktreeCommand::Acquire { .. } => "acquire",
         WorktreeCommand::Status { .. } => "status",
         WorktreeCommand::List { .. } => "list",

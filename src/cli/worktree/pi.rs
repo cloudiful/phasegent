@@ -22,7 +22,7 @@ pub(crate) fn run() -> i32 {
 
 fn isolate() -> Option<AcquireOutcome> {
     let (cwd, issue, head, session) = authorized(crate::PiOperation::Isolate)?;
-    acquire(&cwd, issue, &head, &session)
+    super::locked::acquire(&cwd, issue, &head, &session, git::LockedHost::Pi)
 }
 
 pub(crate) fn verify() -> i32 {
@@ -58,13 +58,17 @@ fn authorized(operation: crate::PiOperation) -> Option<(std::path::PathBuf, u64,
     Some((cwd, issue, head, session))
 }
 
-fn pi_binding(issue: u64) -> Option<TaskBinding> {
+pub(super) fn pi_binding(issue: u64) -> Option<TaskBinding> {
     task_route::resolve_number_task(Role::Orchestrator, &ProviderContext::default(), issue)
         .ok()?
         .filter(|binding| binding.key().external_number() == Some(issue))
 }
 
-fn require_membership(storage: &Storage, repo: &str, binding: &TaskBinding) -> Option<()> {
+pub(super) fn require_membership(
+    storage: &Storage,
+    repo: &str,
+    binding: &TaskBinding,
+) -> Option<()> {
     task_repo_membership_exists_on(&storage.connection, repo, binding.task_id())
         .ok()?
         .then_some(())
@@ -106,29 +110,10 @@ fn proof(cwd: &Path, issue: u64, head: &str) -> Option<serde_json::Value> {
     if reference.status != 0 || reference.stdout.trim() != format!("refs/heads/{branch}") {
         return None;
     }
-    git::verify_locked_pi(&runner, cwd, &branch, head, &identity).ok()?;
+    git::verify_locked(git::LockedHost::Pi, &runner, cwd, &branch, head, &identity).ok()?;
     Some(serde_json::json!({
         "branch": branch,
         "directoryId": record.directory_id,
         "taskId": task.task_id.to_string(),
     }))
-}
-
-fn acquire(cwd: &Path, issue: u64, head: &str, session: &str) -> Option<AcquireOutcome> {
-    let runner = ProcessWorktreeRunner;
-    let identity = worktree::repo_identity(&runner, cwd).ok()?;
-    let _lock = worktree::pi_path::acquire(cwd, &identity).ok()?;
-    if git::checkout_root(&runner, cwd).ok()? != cwd
-        || worktree::repo_identity(&runner, cwd).ok()? != identity
-        || git::head_rev(&runner, cwd).ok()?.as_deref() != Some(head)
-    {
-        return None;
-    }
-    let binding = pi_binding(issue)?;
-    let scope = super::acquire::task_scope(&binding, issue).ok()?;
-    let repo = registry::verified_repo_key(&identity)?;
-    let storage = Storage::open().ok()?;
-    require_membership(&storage, &repo, &binding)?;
-    registry::ensure_schema(&storage).ok()?;
-    worktree::acquire_pi(&runner, &storage, &identity, cwd, &scope, session, head).ok()
 }

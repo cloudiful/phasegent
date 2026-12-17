@@ -435,6 +435,7 @@ pub fn view_for(command: &Command) -> HumanView {
         | Command::Relation(_)
         | Command::Timer(_)
         | Command::Notify(_)
+        | Command::Worktree(WorktreeCommand::Handoff { .. })
         | Command::Logs(_) => HumanView::Generic,
     }
 }
@@ -473,6 +474,7 @@ pub fn label_for(command: &Command) -> &'static str {
         Command::Relation(_) => "relation",
         Command::Timer(_) => "timer",
         Command::Worktree(WorktreeCommand::Acquire { .. }) => "worktree acquire",
+        Command::Worktree(WorktreeCommand::Handoff { .. }) => "worktree handoff",
         Command::Worktree(WorktreeCommand::Status { .. }) => "worktree status",
         Command::Worktree(WorktreeCommand::List { .. }) => "worktree list",
         Command::Worktree(WorktreeCommand::Probe { .. }) => "worktree probe",

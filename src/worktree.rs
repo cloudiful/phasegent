@@ -58,7 +58,7 @@ pub use acquire::{AcquireOptions, acquire_directory, acquire_directory_with};
 #[allow(unused_imports)]
 pub(crate) use acquire::{
     acquire_directory_scoped, acquire_directory_seeded, acquire_directory_with_foreign_state,
-    acquire_pi,
+    acquire_locked,
 };
 #[allow(unused_imports)]
 pub use git::{

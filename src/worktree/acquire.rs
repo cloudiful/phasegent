@@ -618,18 +618,19 @@ fn validate_base_ref(
 
 enum Creation {
     Normal,
-    LockedPi(i64),
+    Locked(i64, super::git::LockedHost),
 }
 
-pub(crate) fn acquire_pi(
+pub(crate) fn acquire_locked(
+    host_head: (super::git::LockedHost, &str),
     runner: &dyn WorktreeRunner,
     storage: &Storage,
     identity: &str,
     repo_path: &Path,
     scope: &WorktreeScope,
     session: &str,
-    head: &str,
 ) -> Result<AcquireOutcome, WorktreeError> {
+    let (host, head) = host_head;
     let issue = scope.external_id();
     validate_acquire(issue, session, AcquireOptions::default())?;
     let task = scope
@@ -651,7 +652,7 @@ pub(crate) fn acquire_pi(
         None,
         Some(head),
         &association_for_scope(scope),
-        Creation::LockedPi(task),
+        Creation::Locked(task, host),
     )
 }
 
@@ -673,7 +674,7 @@ fn acquire_new_worktree(
     }
     let branch = match creation {
         Creation::Normal => crate::worktree::generate_branch(issue)?.0,
-        Creation::LockedPi(task) => {
+        Creation::Locked(task, _) => {
             let suffix = crate::worktree::compute_fingerprint(&format!(
                 "{identity}\0{task}\0{issue}\0{session}"
             ));
@@ -683,7 +684,7 @@ fn acquire_new_worktree(
     let fingerprint = crate::worktree::compute_fingerprint(identity);
     let slug = crate::worktree::slug_from_branch(&branch)?;
     let cache_root = match (&creation, cache_base) {
-        (Creation::LockedPi(_), _) => super::pi_path::cache_root(repo_path, identity)?,
+        (Creation::Locked(..), _) => super::pi_path::cache_root(repo_path, identity)?,
         (Creation::Normal, Some(base)) => crate::worktree::cache_root_in(base, &fingerprint)?,
         (Creation::Normal, None) => crate::worktree::cache_root(&fingerprint)?,
     };
@@ -702,7 +703,7 @@ fn acquire_new_worktree(
             &branch,
             base.unwrap_or("HEAD"),
         )?,
-        Creation::LockedPi(_) => {
+        Creation::Locked(_, host) => {
             let head = base.ok_or_else(|| WorktreeError::new("state", "missing base"))?;
             if cache_root.canonicalize().ok().as_ref() != Some(&cache_root)
                 || !matches!(std::fs::symlink_metadata(&worktree_path), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
@@ -715,7 +716,8 @@ fn acquire_new_worktree(
                     "worktree destination unavailable",
                 ));
             }
-            crate::worktree::git::add_locked_pi(
+            crate::worktree::git::add_locked(
+                host,
                 runner,
                 repo_path,
                 &worktree_path,
@@ -745,7 +747,7 @@ fn acquire_new_worktree(
             associations: std::slice::from_ref(association),
         },
     ) {
-        if matches!(creation, Creation::LockedPi(_)) {
+        if matches!(creation, Creation::Locked(..)) {
             return Err(error);
         }
         if let Err(remove_error) = worktree_remove(runner, repo_path, &worktree_path) {

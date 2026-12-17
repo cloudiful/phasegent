@@ -16,6 +16,12 @@ pub(super) const OPS: &[CommandSpec] = &[
         ProviderScope::Any,
         &[
             leaf_op(
+                "handoff",
+                "Prepare a locked Claude Code checkout",
+                RoleAccess::OperatorOnly,
+                "worktree handoff",
+            ),
+            leaf_op(
                 "acquire",
                 "Acquire or reuse a worktree directory",
                 ACCESS_ORCHESTRATOR,

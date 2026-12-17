@@ -35,6 +35,11 @@
 #[derive(Debug)]
 #[allow(dead_code)]
 pub enum WorktreeCommand {
+    Handoff {
+        issue: u64,
+        base: String,
+        session: String,
+    },
     Acquire {
         issue: u64,
         /// Explicit `--session` value as supplied by the caller. `None`
@@ -119,6 +124,7 @@ impl WorktreeCommand {
             | Self::List { .. }
             | Self::Prune { .. }
             | Self::Status { .. }
+            | Self::Handoff { .. }
             | Self::Probe { .. } => None,
         }
     }
