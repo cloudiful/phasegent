@@ -8,7 +8,7 @@
 
 use super::common::{HelpRow, print_group_help, render_group_help};
 
-const HOST_HELP: &str = "Host: --host opencode (default) or --host pi. For Pi, use a trusted global install only: $PI_CODING_AGENT_DIR/extensions/phasegent.js or $HOME/.pi/agent/extensions/phasegent.js. --path DIR targets DIR/phasegent.js instead; --project is unavailable for Pi. Install the shared skill separately with `phasegent skill install`. In Pi, /phasegent shows status; /phasegent authorize and /phasegent revoke control read-only issue, comment and record access for one persisted primary TUI session.";
+const HOST_HELP: &str = "Host: --host opencode (default) or --host pi. For Pi, use a trusted global install only: $PI_CODING_AGENT_DIR/extensions/phasegent.js or $HOME/.pi/agent/extensions/phasegent.js. --path DIR targets DIR/phasegent.js instead; --project is unavailable for Pi. Install the shared skill separately with `phasegent skill install`. In Pi, /phasegent shows status; /phasegent authorize and /phasegent revoke control read-only issue, comment and record access for one persisted primary TUI session.\n\nClaude Code: load the local plugin from a trusted source checkout with `claude --plugin-dir /absolute/path/to/phasegent/assets/claude`. The advisory skills /phasegent:explore, /phasegent:plan and /phasegent:review require explicit project scope. They are not verified roles and provide no provider writes, CLI authority or worktree integration.";
 
 fn plugin_help_parts() -> (String, Vec<HelpRow<'static>>) {
     let header = format!("{HOST_HELP}\n\nManaged OpenCode plugin commands:");

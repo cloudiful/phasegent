@@ -95,6 +95,7 @@ pub(crate) enum Denied {
     /// a role no host agent can hold.
     UnknownRole(String),
     CodexShell,
+    ClaudeShell,
 }
 
 impl Denied {
@@ -103,6 +104,7 @@ impl Denied {
     pub(crate) fn reason(&self) -> String {
         match self {
             Self::CodexShell => "Codex shells cannot inherit host broker roles".to_owned(),
+            Self::ClaudeShell => "Claude Code shells cannot inherit host broker roles".to_owned(),
             Self::Missing => "no host broker context is available".to_owned(),
             Self::Partial => "the host broker context is incomplete".to_owned(),
             Self::Unreachable(detail) => {
@@ -177,6 +179,9 @@ pub(crate) fn resolve_caller() -> CallerContext {
 /// Verify the current invocation against the host broker and return the
 /// verified role.
 pub(crate) fn verify() -> Result<Role, Denied> {
+    if crate::policy::claude_shell_present() {
+        return Err(Denied::ClaudeShell);
+    }
     if crate::policy::codex_shell_present() {
         return Err(Denied::CodexShell);
     }
@@ -308,6 +313,7 @@ pub(crate) fn authorize_pi(
 ) -> Option<String> {
     use crate::policy::{HOST_SESSION_ENV, PI_SESSION_ENV, SESSION_ENV};
     if crate::policy::codex_shell_present()
+        || crate::policy::claude_shell_present()
         || std::env::var_os(HOST_SESSION_ENV).is_some()
         || std::env::var_os(crate::policy::ROLE_ENV).is_some()
     {

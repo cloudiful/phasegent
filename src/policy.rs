@@ -192,6 +192,11 @@ pub(crate) fn codex_shell_present() -> bool {
         .any(|key| std::env::var_os(key).is_some())
 }
 
+pub(crate) fn claude_shell_present() -> bool {
+    std::env::var_os("CLAUDE_CODE_SESSION_ID").is_some()
+        || std::env::var_os("CLAUDE_CODE_CHILD_SESSION").is_some()
+}
+
 /// Whether a managed session marker is present (even blank). Either
 /// `PHASEGENT_SESSION_ID` or the host-driven `OPENCODE_SESSION_ID` counts:
 /// blank counts as present so an empty inheritance still fails closed instead
@@ -204,6 +209,7 @@ pub fn session_present() -> bool {
     std::env::var_os(SESSION_ENV).is_some()
         || std::env::var_os(HOST_SESSION_ENV).is_some()
         || codex_shell_present()
+        || claude_shell_present()
         || std::env::var_os(PI_SESSION_ENV).is_some()
         || std::env::var_os("PI_SESSION_FILE").is_some()
         || std::env::var("AI_AGENT").as_deref() == Ok("pi")
