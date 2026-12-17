@@ -33,9 +33,9 @@ function answer(session, model) {
   return message.content.filter((part) => part.type === "text").map((part) => part.text).join("\n");
 }
 
-export async function runChild({ model, registry, question, files, signal, check, role = "explore" }) {
+export async function runChild({ model, registry, question, files, signal, check, role = "explore", repair = false }) {
   check();
-  const prompt = rolePrompt(role, files);
+  const prompt = rolePrompt(role, files, repair);
   ensure(model && model.api !== "pi-virtual" && registry.hasConfiguredAuth(model));
   let requested = false;
   const modelRuntime = {
@@ -77,7 +77,7 @@ export async function runChild({ model, registry, question, files, signal, check
     await Promise.race([session.prompt(input, { expandPromptTemplates: false }), cancelled]);
     check();
     ensure(requested && session.getActiveToolNames().length === 0);
-    return roleAnswer(role, answer(session, model), files);
+    return roleAnswer(role, answer(session, model), files, repair);
   } catch {
     throw new Error(signal.aborted ? "Phasegent child cancelled" : "Phasegent child unavailable");
   } finally {
