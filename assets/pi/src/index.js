@@ -1,3 +1,4 @@
+import { isRecipe, recipeUsage } from "./checks.js";
 import { runChild } from "./child.js";
 import { createDelegation } from "./delegation.js";
 import { createPiIdentity } from "./identity.js";
@@ -20,12 +21,13 @@ export default function phasegent(pi) {
     delegation.clear();
     identity.cancelPending();
   });
-  const usage = "status|authorize|revoke|cancel|isolate <issue>|apply <proposalId>|check <proposalId> <cargo-build|cargo-test|bun-test>|repair <proposalId> <diagnosis (no secrets or raw output)>|history";
+  const usage = `status|authorize|revoke|cancel|isolate <issue>|apply <proposalId>|check <proposalId> <${recipeUsage}>|repair <proposalId> <diagnosis (no secrets or raw output)>|history`;
   pi.registerCommand("phasegent", {
     description: `Phasegent (default status): ${usage}`,
     async handler(args, ctx) {
       const action = args.trim();
-      const check = /^check ([a-f0-9-]{36}) (cargo-build|cargo-test|bun-test)$/.exec(action);
+      const match = /^check ([a-f0-9-]{36}) (\S+)$/.exec(action);
+      const check = match && isRecipe(match[2]) ? match : null;
       const repair = /^repair ([a-f0-9-]{36}) (.{1,256})$/.exec(args);
       let message = "";
       if (!delegation.refresh(ctx)) {

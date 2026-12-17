@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { confirmEdit, digest } from "./apply.js";
 import { applicationNotice, applyBatch, batchConfirmation, batchProposal, captureBatch, reviewEvidence } from "./batch.js";
-import { runCheck } from "./checks.js";
+import { isRecipe, recipeUsage, runCheck } from "./checks.js";
 import { consent, visible } from "./consent.js";
 import { exploreTool } from "./explore.js";
 import { matches, session } from "./identity.js";
@@ -94,6 +94,27 @@ export function createDelegation(runChild, hostConflict) {
     return !conflict;
   }
 
+  function begin(ctx, role, owner, contextSignal) {
+    const controller = new AbortController();
+    const signal = contextSignal ? AbortSignal.any([controller.signal, contextSignal]) : controller.signal;
+    pending = { controller, role, owner };
+    function active() {
+      ensure(pending?.controller === controller && refresh(ctx) && !signal.aborted);
+    }
+    function abort() {
+      controller.abort();
+    }
+    async function infer(input) {
+      const timer = setTimeout(abort, 60000);
+      try {
+        return await runChild({ ...input, signal });
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+    return { signal, active, abort, infer };
+  }
+
   function status(ctx) {
     refresh(ctx);
     const proposal = candidate ? `${candidate.proposalId} (${candidate.verdict ?? "unreviewed"}, advisory only)` : "none";
@@ -102,7 +123,7 @@ export function createDelegation(runChild, hostConflict) {
       const summary = last ? `${last.recipe}: ${last.state}` : "none";
       const option = last?.state === "failed" ? ` /phasegent repair ${candidate.proposalId} <diagnosis> (no secrets or raw output).` : "";
       return `Delegation: ${pending?.role ?? "idle"}. Actual changes: ${proposal}. Advisory review available; cannot apply again. ` +
-        `Last check (historical): ${summary}. /phasegent check ${candidate.proposalId} <cargo-build|cargo-test|bun-test> or /phasegent history.${option}`;
+        `Last check (historical): ${summary}. /phasegent check ${candidate.proposalId} <${recipeUsage}> or /phasegent history.${option}`;
     }
     const inspect = candidate?.verdict === "PASS" ? ` Inspect and confirm with /phasegent apply ${candidate.proposalId}.` : "";
     return `Delegation: ${pending?.role ?? "idle"}. Proposal: ${proposal}.${inspect}`;
@@ -111,15 +132,14 @@ export function createDelegation(runChild, hostConflict) {
   async function checkBatch(proposalId, recipe, ctx) {
     const unavailable = { message: "Check unavailable. Check /phasegent status.", level: "warning" };
     if (!refresh(ctx) || pending || !candidate?.actual || !candidate.issue || candidate.proposalId !== proposalId ||
-        !["cargo-build", "cargo-test", "bun-test"].includes(recipe)) return unavailable;
+        !isRecipe(recipe)) return unavailable;
     const current = candidate;
     current.lastCheck = undefined;
-    const controller = new AbortController();
-    const signal = ctx.signal ? AbortSignal.any([controller.signal, ctx.signal]) : controller.signal;
-    pending = { controller, role: "check", owner: current.owner };
+    const { signal, active: checkOwner } = begin(ctx, "check", current.owner, ctx.signal);
     let stale = false, verified = false;
     function active() {
-      ensure(refresh(ctx) && !signal.aborted && pending?.controller === controller && candidate === current);
+      checkOwner();
+      ensure(candidate === current);
     }
     async function verify() {
       try {
@@ -168,12 +188,10 @@ export function createDelegation(runChild, hostConflict) {
     const { lastCheck, owner, issue, task, originals, facts, plan } = current;
     if (lastCheck?.state !== "failed" || !Number.isInteger(lastCheck.code) || lastCheck.code <= 0) return unavailable;
     const question = `Original task: ${JSON.stringify(task)} | Failed check: ${lastCheck.recipe} exit ${lastCheck.code} | Human diagnosis: ${JSON.stringify(diagnosis)}`;
-    const controller = new AbortController();
-    const signal = ctx.signal ? AbortSignal.any([controller.signal, ctx.signal]) : controller.signal;
-    pending = { controller, role: "repair", owner };
-    let timer;
+    const { signal, active: checkOwner, infer } = begin(ctx, "repair", owner, ctx.signal);
     function active() {
-      ensure(pending?.controller === controller && refresh(ctx) && !signal.aborted && candidate === current);
+      checkOwner();
+      ensure(candidate === current);
     }
     function check() {
       active();
@@ -195,10 +213,8 @@ export function createDelegation(runChild, hostConflict) {
       current.lastCheck = undefined;
       await verifyWorktree(ctx, issue, originals, signal, active, facts);
       const preimage = check();
-      timer = setTimeout(cancel, 60000);
-      const answer = await runChild({ model: owner.model, registry: owner.registry, role: "executor", repair: true,
-        question, files: preimage, signal, check });
-      clearTimeout(timer);
+      const answer = await infer({ model: owner.model, registry: owner.registry, role: "executor", repair: true,
+        question, files: preimage, check });
       active();
       await verifyWorktree(ctx, issue, originals, signal, active, facts);
       check();
@@ -212,7 +228,6 @@ export function createDelegation(runChild, hostConflict) {
       record(ctx, issue, proposalId, "repair", signal.aborted ? "cancelled" : "failed");
       return { message: "Repair cancelled or unavailable. Handle discarded.", level: "warning" };
     } finally {
-      clearTimeout(timer);
       pending = undefined;
     }
   }
@@ -220,15 +235,10 @@ export function createDelegation(runChild, hostConflict) {
   async function apply(proposalId, ctx) {
     if (!refresh(ctx) || pending || !candidate || candidate.actual || candidate.proposalId !== proposalId || candidate.verdict !== "PASS") return false;
     const current = candidate;
-    const controller = new AbortController();
-    const signal = ctx.signal ? AbortSignal.any([controller.signal, ctx.signal]) : controller.signal;
-    pending = { controller, role: "apply", owner: current.owner };
+    const { signal, active: check } = begin(ctx, "apply", current.owner, ctx.signal);
     try {
       if (current.issue) {
         candidate = undefined;
-        function check() {
-          ensure(refresh(ctx) && !signal.aborted && pending?.controller === controller);
-        }
         const outcome = await applyBatch(ctx, current, signal, check);
         if (outcome.actual) {
           try {
@@ -243,8 +253,8 @@ export function createDelegation(runChild, hostConflict) {
         return applicationNotice(outcome, proposalId);
       }
       const applied = await confirmEdit(ctx, current, signal, () => {
-        ensure(refresh(ctx) && !signal.aborted && pending?.controller === controller &&
-          candidate === current && current.verdict === "PASS");
+        check();
+        ensure(candidate === current && current.verdict === "PASS");
       });
       if (applied) candidate = undefined;
       return applied;
@@ -267,7 +277,6 @@ export function createDelegation(runChild, hostConflict) {
       typeof registry?.streamSimple === "function" && typeof registry.hasConfiguredAuth === "function");
     const { provider, id, api } = model;
     const owner = { scope, model, registry, provider, id, api };
-    const controller = new AbortController();
     const review = role === "reviewer";
     const target = review ? candidate : undefined;
     if (review) {
@@ -278,15 +287,14 @@ export function createDelegation(runChild, hostConflict) {
     } else if (role !== "executor" || files.length === 1) {
       issue = undefined;
     }
-    const signal = issue && ctx.signal ? AbortSignal.any([controller.signal, ctx.signal]) : controller.signal;
-    pending = { controller, role, owner };
+    const { signal, active, abort, infer } = begin(ctx, role, owner, issue && ctx.signal);
     const phase = !review ? "proposal" : target.actual ? "actual-review" : "proposal-review";
-    let timer, invalidate = false, declined = false;
+    let invalidate = false, declined = false;
     try {
-      toolSignal?.addEventListener("abort", cancel, { once: true });
+      toolSignal?.addEventListener("abort", abort, { once: true });
       function check() {
-        ensure(pending?.controller === controller && refresh(ctx) && !signal.aborted && !toolSignal?.aborted &&
-          (!review || candidate === target));
+        active();
+        ensure(!toolSignal?.aborted && (!review || candidate === target));
       }
       check();
       const plan = review ? target.plan : prepareSnapshot(scope.cwd, files, role === "explore" ? signal : undefined);
@@ -321,10 +329,8 @@ export function createDelegation(runChild, hostConflict) {
         check();
         if (batch) captureBatch(batch);
       }
-      timer = setTimeout(cancel, 60000);
-      const answer = await runChild({ model, registry, role, question: task, files: input, signal, check: childCheck,
+      const answer = await infer({ model, registry, role, question: task, files: input, check: childCheck,
         repair: !!target?.repair });
-      clearTimeout(timer);
       check();
       if (role === "explore") return result({ untrustedExploreEvidence: answer });
       if (batch) {
@@ -358,8 +364,7 @@ export function createDelegation(runChild, hostConflict) {
       const name = role === "explore" ? "Explore" : "delegation";
       throw new Error(`Phasegent ${name} ${signal.aborted || toolSignal?.aborted ? "cancelled" : "unavailable or declined"}`);
     } finally {
-      clearTimeout(timer);
-      toolSignal?.removeEventListener("abort", cancel);
+      toolSignal?.removeEventListener("abort", abort);
       pending = undefined;
     }
   }

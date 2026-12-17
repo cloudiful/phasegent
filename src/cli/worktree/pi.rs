@@ -3,6 +3,7 @@ use std::path::Path;
 use crate::cli::{provider_context::ProviderContext, task_route};
 use crate::infra::storage::Storage;
 use crate::policy::Role;
+use crate::task_identity::{TaskBinding, task_repo_membership_exists_on};
 use crate::worktree::{self, AcquireOutcome, ProcessWorktreeRunner, git, registry};
 
 pub(crate) fn run() -> i32 {
@@ -57,6 +58,18 @@ fn authorized(operation: crate::PiOperation) -> Option<(std::path::PathBuf, u64,
     Some((cwd, issue, head, session))
 }
 
+fn pi_binding(issue: u64) -> Option<TaskBinding> {
+    task_route::resolve_number_task(Role::Orchestrator, &ProviderContext::default(), issue)
+        .ok()?
+        .filter(|binding| binding.key().external_number() == Some(issue))
+}
+
+fn require_membership(storage: &Storage, repo: &str, binding: &TaskBinding) -> Option<()> {
+    task_repo_membership_exists_on(&storage.connection, repo, binding.task_id())
+        .ok()?
+        .then_some(())
+}
+
 fn proof(cwd: &Path, issue: u64, head: &str) -> Option<serde_json::Value> {
     use crate::worktree::WorktreeRunner;
     let runner = ProcessWorktreeRunner;
@@ -72,9 +85,7 @@ fn proof(cwd: &Path, issue: u64, head: &str) -> Option<serde_json::Value> {
     {
         return None;
     }
-    let binding =
-        task_route::resolve_number_task(Role::Orchestrator, &ProviderContext::default(), issue)
-            .ok()??;
+    let binding = pi_binding(issue)?;
     let repo = registry::verified_repo_key(&identity)?;
     let storage = Storage::open_existing_read_only().ok()??;
     let _snapshot = storage.connection.unchecked_transaction().ok()?;
@@ -87,16 +98,10 @@ fn proof(cwd: &Path, issue: u64, head: &str) -> Option<serde_json::Value> {
         || task.task_id <= 0
         || binding.task_id() != task.task_id
         || crate::task_identity::binding_for_task_id(&storage, task.task_id).ok()?? != binding
-        || binding.key().external_number() != Some(issue)
-        || !crate::task_identity::task_repo_membership_exists_on(
-            &storage.connection,
-            &repo,
-            task.task_id,
-        )
-        .ok()?
     {
         return None;
     }
+    require_membership(&storage, &repo, &binding)?;
     let reference = runner.run(&["symbolic-ref", "--quiet", "HEAD"], cwd).ok()?;
     if reference.status != 0 || reference.stdout.trim() != format!("refs/heads/{branch}") {
         return None;
@@ -119,24 +124,11 @@ fn acquire(cwd: &Path, issue: u64, head: &str, session: &str) -> Option<AcquireO
     {
         return None;
     }
-    let binding =
-        task_route::resolve_number_task(Role::Orchestrator, &ProviderContext::default(), issue)
-            .ok()??;
-    if binding.key().external_number() != Some(issue) {
-        return None;
-    }
+    let binding = pi_binding(issue)?;
     let scope = super::acquire::task_scope(&binding, issue).ok()?;
     let repo = registry::verified_repo_key(&identity)?;
     let storage = Storage::open().ok()?;
-    if !crate::task_identity::task_repo_membership_exists_on(
-        &storage.connection,
-        &repo,
-        binding.task_id(),
-    )
-    .ok()?
-    {
-        return None;
-    }
+    require_membership(&storage, &repo, &binding)?;
     registry::ensure_schema(&storage).ok()?;
     worktree::acquire_pi(&runner, &storage, &identity, cwd, &scope, session, head).ok()
 }
