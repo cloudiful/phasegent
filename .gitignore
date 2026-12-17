@@ -21,6 +21,7 @@ release/
 
 node_modules/
 bun.lock
+bun.lockb
 
 gen/
 
