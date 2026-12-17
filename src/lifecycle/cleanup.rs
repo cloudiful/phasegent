@@ -56,7 +56,7 @@ pub(crate) use context::CleanupContext;
 pub(crate) use target::TargetResolver;
 
 use crate::worktree::DirectoryRecord;
-use crate::worktree::opencode::{OpenCodeApi, ProcessOpenCodeApi};
+use crate::worktree::host::{HostApi, production};
 use crate::worktree::same_directory;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -159,7 +159,7 @@ pub fn cleanup_closed_issue_worktrees(
 ) -> AutoCleanupOutcome {
     cleanup_closed_issue_worktrees_with(
         runner,
-        &ProcessOpenCodeApi::new(),
+        &production(),
         CleanupMode::Close,
         repo_path,
         issue,
@@ -174,7 +174,7 @@ pub fn cleanup_closed_issue_worktrees(
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn cleanup_closed_issue_worktrees_with(
     runner: &dyn crate::worktree::WorktreeRunner,
-    api: &dyn OpenCodeApi,
+    api: &dyn HostApi,
     mode: CleanupMode,
     repo_path: &Path,
     issue: u64,
@@ -207,7 +207,7 @@ pub(crate) fn cleanup_closed_issue_worktrees_with(
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn cleanup_closed_issue_worktrees_with_scope(
     runner: &dyn crate::worktree::WorktreeRunner,
-    api: &dyn OpenCodeApi,
+    api: &dyn HostApi,
     mode: CleanupMode,
     repo_path: &Path,
     issue: u64,
@@ -245,7 +245,7 @@ pub fn cleanup_closed_issue_worktrees_scoped(
 ) -> AutoCleanupOutcome {
     cleanup_closed_issue_worktrees_with_scope(
         runner,
-        &ProcessOpenCodeApi::new(),
+        &production(),
         CleanupMode::Close,
         repo_path,
         issue,
@@ -694,7 +694,7 @@ pub(crate) fn associated_sessions(records: &[DirectoryRecord], directory: &Path)
         .filter(|record| same_directory(record.canonical_path().as_path(), directory))
         .flat_map(|record| record.sessions.iter())
         .map(|session| session.trim().to_owned())
-        .filter(|session| crate::worktree::opencode::is_opencode_session(session))
+        .filter(|session| crate::worktree::host::owns_session(session))
         .collect();
     ids.sort();
     ids.dedup();

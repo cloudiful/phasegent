@@ -48,29 +48,8 @@ impl WorktreeScope {
                 "worktree scope task instance must be a non-empty endpoint",
             ));
         }
-        if provider == "gitea"
-            && !crate::providers::gitea::GiteaConfig::new(instance, project)
-                .is_ok_and(|config| config.api_base() == instance)
-        {
-            return Err(WorktreeError::new(
-                "argument",
-                "invalid Gitea task instance",
-            ));
-        }
-        if provider == "jira"
-            && crate::providers::jira::scope_root(project).as_deref() != Some(instance)
-        {
-            return Err(WorktreeError::new("argument", "invalid Jira instance"));
-        }
-        if provider == "linear" && instance != crate::providers::linear::API {
-            return Err(WorktreeError::new("argument", "invalid Linear instance"));
-        }
-        if provider == "github" && instance != crate::providers::github::API {
-            return Err(WorktreeError::new(
-                "argument",
-                "invalid GitHub task instance",
-            ));
-        }
+        crate::providers::scope::validate_worktree_instance(provider, project, instance)
+            .map_err(|message| WorktreeError::new("argument", message))?;
         scope.task_id = Some(task_id);
         scope.instance = Some(instance.to_owned());
         Ok(scope)
@@ -100,45 +79,8 @@ impl WorktreeScope {
                 "worktree scope provider must be canonical",
             ));
         }
-        if provider == "gitea"
-            && crate::providers::gitea::GiteaConfig::new("http://localhost", project).is_err()
-        {
-            return Err(WorktreeError::new(
-                "argument",
-                "Gitea worktree project must be canonical owner/repo",
-            ));
-        }
-        if provider == "forgejo"
-            && crate::providers::forgejo::ForgejoConfig::new("http://localhost", project).is_err()
-        {
-            return Err(WorktreeError::new(
-                "argument",
-                "Forgejo worktree project must be canonical owner/repo",
-            ));
-        }
-        if provider == "jira" && crate::providers::jira::scope_root(project).is_none() {
-            return Err(WorktreeError::new("argument", "invalid Jira scope"));
-        }
-        if provider == "linear" && !crate::providers::linear::uuid(project) {
-            return Err(WorktreeError::new("argument", "invalid Linear team UUID"));
-        }
-        if provider == "github"
-            && !crate::providers::github::GithubConfig::new(crate::providers::github::API, project)
-                .is_ok_and(|config| config.repository() == project)
-        {
-            return Err(WorktreeError::new(
-                "argument",
-                "GitHub worktree project must be canonical owner/repo",
-            ));
-        }
-        if provider == "gitlab"
-            && crate::providers::gitlab::GitlabConfig::new("http://localhost", project).is_err()
-        {
-            return Err(WorktreeError::new(
-                "argument",
-                "GitLab worktree project must be a canonical namespace/project path",
-            ));
-        }
+        crate::providers::scope::validate_worktree_project(provider, project)
+            .map_err(|message| WorktreeError::new("argument", message))?;
         Ok(Self {
             provider: provider.to_owned(),
             project: project.to_owned(),

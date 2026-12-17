@@ -452,7 +452,7 @@ function agentName(event) {
   return event && typeof event.agent === "string" ? event.agent.toLowerCase() : "";
 }
 
-// assets/opencode/src/broker.js
+// assets/shared/broker.js
 // Loopback identity broker (issue #22 P1).
 //
 // The plugin owns the host facts of a managed shell: the agent id the host

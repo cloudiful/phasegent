@@ -33,7 +33,7 @@ use crate::lifecycle::cleanup::candidate;
 use crate::lifecycle::cleanup::sessions::{self, FamilyOutcome};
 use crate::lifecycle::cleanup::wait::MovePolicy;
 use crate::worktree::git::worktree_remove;
-use crate::worktree::opencode::OpenCodeApi;
+use crate::worktree::host::HostApi;
 use crate::worktree::registry::{self, DirectoryRecord};
 use crate::worktree::{WorktreeRunner, canonical_or_self};
 
@@ -165,7 +165,7 @@ fn classify_outcome(action: &PruneAction) -> PruneOutcome {
 
 fn scan_with_paths(
     runner: &dyn WorktreeRunner,
-    api: &dyn OpenCodeApi,
+    api: &dyn HostApi,
     scope: &PruneScope<'_>,
     source: &dyn IssueStateSource,
     snapshot: &std::cell::OnceCell<Result<active_guard::RunningSnapshot, String>>,
@@ -314,7 +314,7 @@ fn classify_local(
 /// occupancy prefilter, and the closure evidence, in that order.
 fn classify(
     runner: &dyn WorktreeRunner,
-    api: &dyn OpenCodeApi,
+    api: &dyn HostApi,
     scope: &PruneScope<'_>,
     source: &dyn IssueStateSource,
     record: &DirectoryRecord,
@@ -483,8 +483,8 @@ fn closure_of(
 pub(crate) fn prune_pass(
     storage: &Storage,
     runner: &dyn WorktreeRunner,
-    scan_api: &dyn OpenCodeApi,
-    fresh_api: &dyn OpenCodeApi,
+    scan_api: &dyn HostApi,
+    fresh_api: &dyn HostApi,
     scope: &PruneScope<'_>,
     source: &dyn IssueStateSource,
     mode: PruneMode,
@@ -507,8 +507,8 @@ pub(crate) fn prune_pass(
 pub(crate) fn prune_pass_with_policy(
     storage: &Storage,
     runner: &dyn WorktreeRunner,
-    scan_api: &dyn OpenCodeApi,
-    fresh_api: &dyn OpenCodeApi,
+    scan_api: &dyn HostApi,
+    fresh_api: &dyn HostApi,
     scope: &PruneScope<'_>,
     source: &dyn IssueStateSource,
     mode: PruneMode,
@@ -534,8 +534,8 @@ pub(crate) fn prune_pass_with_policy(
 pub(super) fn prune_pass_with_snapshot(
     storage: &Storage,
     runner: &dyn WorktreeRunner,
-    scan_api: &dyn OpenCodeApi,
-    fresh_api: &dyn OpenCodeApi,
+    scan_api: &dyn HostApi,
+    fresh_api: &dyn HostApi,
     scope: &PruneScope<'_>,
     source: &dyn IssueStateSource,
     mode: PruneMode,
@@ -565,8 +565,8 @@ pub(super) fn prune_pass_with_snapshot(
 pub(super) fn prune_pass_with_snapshot_timed(
     storage: &Storage,
     runner: &dyn WorktreeRunner,
-    scan_api: &dyn OpenCodeApi,
-    fresh_api: &dyn OpenCodeApi,
+    scan_api: &dyn HostApi,
+    fresh_api: &dyn HostApi,
     scope: &PruneScope<'_>,
     source: &dyn IssueStateSource,
     mode: PruneMode,
@@ -667,7 +667,7 @@ fn diag_outcome(result: &str) -> &'static str {
 fn apply_candidate(
     storage: &Storage,
     runner: &dyn WorktreeRunner,
-    api: &dyn OpenCodeApi,
+    api: &dyn HostApi,
     scope: &PruneScope<'_>,
     source: &dyn IssueStateSource,
     candidate: &DirectoryCandidate,
@@ -1011,7 +1011,7 @@ fn associated_sessions(candidate: &DirectoryCandidate) -> Vec<String> {
         .sessions
         .iter()
         .map(|session| session.trim().to_owned())
-        .filter(|session| crate::worktree::opencode::is_opencode_session(session))
+        .filter(|session| crate::worktree::host::owns_session(session))
         .collect();
     ids.sort();
     ids.dedup();
@@ -1019,7 +1019,7 @@ fn associated_sessions(candidate: &DirectoryCandidate) -> Vec<String> {
 }
 
 fn preview_family(
-    api: &dyn OpenCodeApi,
+    api: &dyn HostApi,
     scope: &PruneScope<'_>,
     candidate: &DirectoryCandidate,
 ) -> FamilyOutcome {
@@ -1046,7 +1046,7 @@ fn dry_run_message(sessions: usize) -> String {
 fn recheck(
     storage: &Storage,
     runner: &dyn WorktreeRunner,
-    api: &dyn OpenCodeApi,
+    api: &dyn HostApi,
     scope: &PruneScope<'_>,
     source: &dyn IssueStateSource,
     candidate: &DirectoryCandidate,
@@ -1123,7 +1123,7 @@ fn recheck_reason(disposition: &PruneDisposition) -> String {
 fn post_move_recheck(
     storage: &Storage,
     runner: &dyn WorktreeRunner,
-    api: &dyn OpenCodeApi,
+    api: &dyn HostApi,
     scope: &PruneScope<'_>,
     source: &dyn IssueStateSource,
     candidate: &DirectoryCandidate,
@@ -1170,7 +1170,7 @@ fn post_move_recheck(
 /// one a running session occupies, is kept. The evidence is always read
 /// afresh here; no earlier assessment is carried into it.
 fn verify_family_after_move(
-    api: &dyn OpenCodeApi,
+    api: &dyn HostApi,
     scope: &PruneScope<'_>,
     candidate: &DirectoryCandidate,
     associated: &[String],

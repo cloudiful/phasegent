@@ -35,6 +35,7 @@ mod acquire;
 pub(crate) mod cache;
 mod create_hook;
 pub(crate) mod git;
+pub(crate) mod host;
 mod naming;
 pub(crate) mod occupancy;
 pub(crate) mod opencode;

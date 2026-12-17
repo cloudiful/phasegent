@@ -22,7 +22,7 @@
 use std::path::Path;
 
 use crate::worktree::WorktreeRunner;
-use crate::worktree::opencode::OpenCodeApi;
+use crate::worktree::host::HostApi;
 
 use super::CleanupMode;
 use super::target::TargetResolver;
@@ -52,7 +52,7 @@ pub(crate) trait OccupancyGuard {
 
 /// The direct, uncached host guard. Every caller that is not the optimized
 /// reconciliation pass uses this, so their semantics are unchanged.
-pub(crate) struct DirectOccupancy<'a>(pub(crate) &'a dyn OpenCodeApi);
+pub(crate) struct DirectOccupancy<'a>(pub(crate) &'a dyn HostApi);
 
 impl OccupancyGuard for DirectOccupancy<'_> {
     fn refresh_repository_worktrees(&self, main_checkout: &Path) -> Result<(), String> {
@@ -74,7 +74,7 @@ impl OccupancyGuard for DirectOccupancy<'_> {
 }
 
 pub(crate) struct DeferredInventory<'a> {
-    pub(crate) api: &'a dyn OpenCodeApi,
+    pub(crate) api: &'a dyn HostApi,
     pub(crate) pending: std::cell::RefCell<Vec<std::path::PathBuf>>,
 }
 
@@ -122,7 +122,7 @@ impl Drop for DeferredInventory<'_> {
 /// lets an optimized source repeat the *same* predicate against a direct
 /// API before it authorizes a removal.
 pub(crate) fn occupancy_reason(
-    api: &dyn OpenCodeApi,
+    api: &dyn HostApi,
     mode: CleanupMode,
     target: &TargetResolver<'_>,
     directory: &Path,

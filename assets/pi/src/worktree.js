@@ -3,7 +3,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { basename, delimiter, dirname, isAbsolute } from "node:path";
 import { promisify } from "node:util";
-import { BROKER_ADDR_ENV, BROKER_TOKEN_ENV, createIdentityBroker } from "../../opencode/src/broker.js";
+import { BROKER_ADDR_ENV, BROKER_TOKEN_ENV, createIdentityBroker } from "../../shared/broker.js";
 import { visible } from "./consent.js";
 import { matches, session } from "./identity.js";
 import { checkOutputs, validate } from "./snapshot.js";

@@ -37,9 +37,8 @@ use std::path::Path;
 use super::CleanupMode;
 use super::target::TargetResolver;
 use super::wait::MovePolicy;
-use crate::worktree::opencode::{
-    ApiError, LocatedSession, OpenCodeApi, all_sessions, is_opencode_session,
-    occupants_of_directory,
+use crate::worktree::host::{
+    ApiError, HostApi, LocatedSession, all_sessions, occupants_of_directory, owns_session,
 };
 use crate::worktree::same_directory;
 
@@ -87,7 +86,7 @@ impl FamilyOutcome {
 /// unrelated closing id never becomes a root, is never exempt, and is never
 /// moved.
 pub(crate) fn finalize_family(
-    api: &dyn OpenCodeApi,
+    api: &dyn HostApi,
     mode: CleanupMode,
     target: &TargetResolver<'_>,
     directory: &Path,
@@ -110,7 +109,7 @@ pub(crate) fn finalize_family(
 /// historical immediate read.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn finalize_family_with(
-    api: &dyn OpenCodeApi,
+    api: &dyn HostApi,
     mode: CleanupMode,
     target: &TargetResolver<'_>,
     directory: &Path,
@@ -285,7 +284,7 @@ pub(crate) fn finalize_family_with(
 /// this pass. The host operations are not globally atomic; the check only
 /// catches changes observed before the next mutation.
 fn release_family(
-    api: &dyn OpenCodeApi,
+    api: &dyn HostApi,
     target: &TargetResolver<'_>,
     directory: &Path,
     movable: Vec<String>,
@@ -431,7 +430,7 @@ fn release_family(
 /// earlier. Any host answer that cannot be read fails closed here, before the
 /// next mutation.
 fn running_blocker(
-    api: &dyn OpenCodeApi,
+    api: &dyn HostApi,
     directory: &Path,
     close_root: Option<&str>,
     intended: Option<&str>,
@@ -467,7 +466,7 @@ pub(crate) fn root_sessions(associated: &[String]) -> Vec<String> {
     let mut roots: Vec<String> = associated
         .iter()
         .map(|session| session.trim().to_owned())
-        .filter(|session| is_opencode_session(session))
+        .filter(|session| owns_session(session))
         .collect();
     roots.sort();
     roots.dedup();
@@ -483,7 +482,7 @@ fn close_root(mode: CleanupMode, closing: Option<&str>) -> Option<String> {
     closing
         .map(str::trim)
         .filter(|id| !id.is_empty())
-        .filter(|id| is_opencode_session(id))
+        .filter(|id| owns_session(id))
         .map(str::to_owned)
 }
 
@@ -495,7 +494,7 @@ fn close_root(mode: CleanupMode, closing: Option<&str>) -> Option<String> {
 /// chain, and an unknown, mismatched, cyclic, or over-long chain is
 /// uncertainty: both keep the directory.
 fn lineage(
-    api: &dyn OpenCodeApi,
+    api: &dyn HostApi,
     id: &str,
     start: Option<&str>,
     family: &[String],
@@ -507,7 +506,7 @@ fn lineage(
     let mut visited: BTreeSet<String> = BTreeSet::new();
     visited.insert(id.to_owned());
     for _ in 0..MAX_PARENT_EDGES {
-        if !is_opencode_session(&parent) {
+        if !owns_session(&parent) {
             return Err(format!(
                 "the parent lineage of OpenCode session '{id}' names an unusable parent '{parent}'"
             ));
@@ -562,7 +561,7 @@ struct LocatedRoots {
     absent: Vec<String>,
 }
 
-fn locate_roots(api: &dyn OpenCodeApi, roots: &[String]) -> Result<LocatedRoots, String> {
+fn locate_roots(api: &dyn HostApi, roots: &[String]) -> Result<LocatedRoots, String> {
     let mut located = Vec::with_capacity(roots.len());
     let mut absent = Vec::new();
     for id in roots {
@@ -594,7 +593,7 @@ fn locate_roots(api: &dyn OpenCodeApi, roots: &[String]) -> Result<LocatedRoots,
 
 /// The connected service's currently running sessions and their reported
 /// locations. Only a complete, self-consistent answer is usable.
-fn running_sessions(api: &dyn OpenCodeApi) -> Result<Vec<(String, String)>, String> {
+fn running_sessions(api: &dyn HostApi) -> Result<Vec<(String, String)>, String> {
     let ids = api.active_sessions().map_err(|error| {
         format!(
             "the running-session query failed: {}",

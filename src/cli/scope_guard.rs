@@ -35,7 +35,7 @@ pub(crate) fn verify_issue_scope(
     let Some(storage) = existing_branch_link_store()? else {
         return Ok(());
     };
-    let selected = resolved_scope(provider);
+    let selected = crate::providers::scope::resolved_scope(provider);
     verify_links(
         &storage.connection,
         &repo_key,
@@ -192,24 +192,6 @@ pub(crate) fn resolved_scope_read_only(
             .filter(|project| !project.is_empty())
             .map(|project| ("redmine", project.to_owned()))),
         ProviderKind::Local => Ok(Some(("local", "default".to_owned()))),
-    }
-}
-
-/// The resolved `(provider, project)` scope of a provider, when it has one.
-fn resolved_scope(provider: &ProviderDispatcher) -> Option<(&'static str, &str)> {
-    match provider {
-        ProviderDispatcher::Forgejo(forgejo) => Some(("forgejo", forgejo.repository_scope())),
-        ProviderDispatcher::Gitea(gitea) => Some(("gitea", gitea.repository_scope())),
-        ProviderDispatcher::Jira(p) => Some(("jira", p.project_scope())),
-        ProviderDispatcher::Linear(p) => Some(("linear", p.team_id())),
-        ProviderDispatcher::Github(github) => Some(("github", github.repository_scope())),
-        ProviderDispatcher::Gitlab(gitlab) => Some(("gitlab", gitlab.repository_scope())),
-        ProviderDispatcher::Redmine(redmine) => redmine
-            .config
-            .project_id
-            .as_deref()
-            .map(|project| ("redmine", project)),
-        ProviderDispatcher::Local(_) => Some(("local", "default")),
     }
 }
 

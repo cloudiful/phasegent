@@ -35,7 +35,7 @@ use crate::lifecycle::cleanup::TargetResolver;
 use crate::lifecycle::cleanup::wait::{MoveBudget, MovePolicy};
 use crate::output::context::OutputMode;
 use crate::policy::Role;
-use crate::worktree::opencode::ProcessOpenCodeApi;
+use crate::worktree::host::production;
 use crate::worktree::registry;
 use crate::worktree::{ProcessWorktreeRunner, WorktreeError};
 
@@ -218,7 +218,7 @@ pub(super) fn execute_prune(
         return crate::cli::provider_error(error);
     }
     let source = configured_source_prune(role, context.clone());
-    let api = ProcessOpenCodeApi::new();
+    let api = production();
     // The diagnostic logger is opened before the scope is read, so a run that
     // fails early still leaves its boundary. It is best effort: a missing or
     // unwritable log directory costs the events, never the cleanup.
@@ -259,7 +259,7 @@ pub(crate) fn execute_prune_with_source(
     dry_run: bool,
     format: &str,
     source: &dyn IssueStateSource,
-    api: &dyn crate::worktree::opencode::OpenCodeApi,
+    api: &dyn crate::worktree::host::HostApi,
     progress: &dyn Fn(&str),
 ) -> i32 {
     execute_prune_with_source_verbose(repo, dry_run, format, false, source, api, progress)
@@ -272,7 +272,7 @@ pub(crate) fn execute_prune_with_source_verbose(
     format: &str,
     verbose: bool,
     source: &dyn IssueStateSource,
-    api: &dyn crate::worktree::opencode::OpenCodeApi,
+    api: &dyn crate::worktree::host::HostApi,
     progress: &dyn Fn(&str),
 ) -> i32 {
     execute_prune_pass(repo, dry_run, format, verbose, source, api, progress, None)
@@ -287,7 +287,7 @@ fn execute_prune_pass(
     format: &str,
     verbose: bool,
     source: &dyn IssueStateSource,
-    api: &dyn crate::worktree::opencode::OpenCodeApi,
+    api: &dyn crate::worktree::host::HostApi,
     progress: &dyn Fn(&str),
     logger: Option<Rc<DiagLogger>>,
 ) -> i32 {
@@ -360,7 +360,7 @@ fn execute_prune_pass(
     let timed_source = TimedIssueStateSource::new(source, &timing);
     let timed_api = TimedOpenCodeApi::new(api, &timing);
     let measured_source: &dyn IssueStateSource = &timed_source;
-    let measured_api: &dyn crate::worktree::opencode::OpenCodeApi = &timed_api;
+    let measured_api: &dyn crate::worktree::host::HostApi = &timed_api;
 
     let mut outcomes: Vec<PruneRepoOutcome> = Vec::new();
     let mut totals = PruneTotals {
@@ -504,7 +504,7 @@ fn inventory_refresh_needed(dry_run: bool, actions: &[PruneAction]) -> bool {
                 && action
                     .sessions
                     .iter()
-                    .any(|id| crate::worktree::opencode::is_opencode_session(id))
+                    .any(|id| crate::worktree::host::owns_session(id))
         })
 }
 

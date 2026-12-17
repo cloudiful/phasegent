@@ -33,7 +33,7 @@
 // role. Expired, replayed, forged, or mismatched headers never provide an
 // identity. No full commands or secret data are logged; warnings stay generic.
 
-import { BROKER_ADDR_ENV, BROKER_TOKEN_ENV } from "./broker.js";
+import { BROKER_ADDR_ENV, BROKER_TOKEN_ENV } from "../../shared/broker.js";
 
 export const MANAGED_CONTEXT_PREFIX = "# phasegent-context:";
 // The legacy role variable. The plugin never sets it any more; the bridge
