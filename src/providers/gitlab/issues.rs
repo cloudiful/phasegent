@@ -112,9 +112,11 @@ impl GitlabProvider {
         let mut more = total.map(|n| end < n);
         let pages = number("x-total-pages")?;
         if let Some(pages) = pages {
-            if total.is_some_and(|n| n.div_ceil(limit) != pages)
-                || (pages >= page && count == 0)
-                || (pages < page && count != 0)
+            let empty_collection = total == Some(0) && pages == 1;
+            if !empty_collection
+                && (total.is_some_and(|n| n.div_ceil(limit) != pages)
+                    || (pages >= page && count == 0)
+                    || (pages < page && count != 0))
             {
                 return Err(invalid("inconsistent page count"));
             }
