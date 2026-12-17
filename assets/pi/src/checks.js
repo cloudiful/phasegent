@@ -9,6 +9,12 @@ const recipes = new Map([
   ["bun-test", ["package.json", "bun", ["test"]]],
 ]);
 
+export const recipeUsage = [...recipes.keys()].join("|");
+
+export function isRecipe(name) {
+  return recipes.has(name);
+}
+
 function ensure(ok) {
   if (!ok) throw new Error("Check unavailable");
 }
