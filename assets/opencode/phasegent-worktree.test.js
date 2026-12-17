@@ -40,9 +40,7 @@ const {
   acquireWorktree,
   registerWorktreeStrategy: registerWorktreeStrategyWithProbe,
   worktreeStrategyDefinition: worktreeStrategyDefinitionWithProbe,
-  registerAgentSkills,
   isProtocolAgent,
-  withSkillPrefix,
 } = PhasegentWorktreePlugin.redirect;
 
 const WORKTREE = "/repo/.worktrees/issue-532";
@@ -110,13 +108,14 @@ describe("plugin module shape (v2)", () => {
 
   test("setup registers the tool hook, the prompt hook and agent hint, and returns a cleanup", async () => {
     const registered = [];
+    const disposed = [];
     const context = {
       location: { directory: "/repo" },
       session: {
         move: async () => {},
         hook: async (name, callback) => {
           registered.push({ name, callback });
-          return { dispose: async () => {} };
+          return { dispose: async () => disposed.push(name) };
         },
       },
       tool: {
@@ -140,12 +139,15 @@ describe("plugin module shape (v2)", () => {
     expect(registered.map((item) => item.name)).toEqual([
       "prompt",
       "execute.before",
-      "agent.transform",
+      "context",
+      "compaction",
+      "generate",
     ]);
     expect(typeof registered[0].callback).toBe("function");
     expect(typeof registered[1].callback).toBe("function");
     expect(typeof cleanup).toBe("function");
     await cleanup();
+    expect(disposed).toEqual(["prompt", "context", "compaction", "generate"]);
   });
 
   test("setup keeps the tool hook when the host exposes no session prompt hook", async () => {

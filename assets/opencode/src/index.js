@@ -31,14 +31,8 @@
 //     `context.session.move` (packages/core/src/session/move.ts:41-49). The strategy
 //     is only claimed when the checkout already carries a phasegent issue binding,
 //     so a non-phasegent project keeps the host git strategy.
-//   * `context.agent.transform(draft => draft.update(id, mutate))` prepends one
-//     short routing/safety hint to each protocol agent's `system`. The full
-//     protocol and role references are one filesystem skill installed by
-//     `phasegent skill install`; the plugin registers no embedded duplicate and
-//     injects no full role document. The live v2.0.12 draft is
-//     `{ list, get, default, update, remove }`, and `update` mutates the live
-//     agent info (its `system` included). The callback is re-run whenever the
-//     agent state invalidates, so the prefix is applied idempotently.
+//   * Session model hooks append a routing hint to outgoing protocol-agent
+//     requests. The full protocol remains in the `phasegent` filesystem skill.
 //   * No slash command: the live v2.0.11 command draft exposes only
 //     `add({ name, description, execute })`, and `execute` must return an
 //     Effect that a promise plugin cannot build. Registering through the
@@ -107,7 +101,7 @@ import {
   worktreeForSession,
 } from "./session.js";
 import { reconcileSessionLocation } from "./session-reconcile.js";
-import { registerAgentSkills, isProtocolAgent, withSkillPrefix } from "./agents.js";
+import { appendSkillHint, isProtocolAgent } from "./agents.js";
 import { SKILL_ROUTING_HINT } from "./skills.js";
 import {
   gitWorktreeAdd,
@@ -222,11 +216,14 @@ const PhasegentWorktreePlugin = {
     } catch (error) {
       warn(`phasegent: shell hook registration failed (${errorText(error)})`);
     }
-    try {
-      const bound = await registerAgentSkills(context);
-      if (bound) registrations.push(bound);
-    } catch (error) {
-      warn(`phasegent: agent.transform registration failed (${errorText(error)})`);
+    if (typeof context?.session?.hook === "function") {
+      for (const kind of ["context", "compaction", "generate"]) {
+        try {
+          registrations.push(await context.session.hook(kind, appendSkillHint));
+        } catch (error) {
+          warn(`phasegent: ${kind} routing hint registration failed (${errorText(error)})`);
+        }
+      }
     }
     try {
       // Best-effort question notifications (issue #1026 P1): one bounded
@@ -299,9 +296,8 @@ PhasegentWorktreePlugin.redirect = Object.freeze({
   registerWorktreeStrategy,
   worktreeStrategyDefinition,
   gitWorktreeAdd,
-  registerAgentSkills,
+  appendSkillHint,
   isProtocolAgent,
-  withSkillPrefix,
   SKILL_ROUTING_HINT,
   createQuestionNotifier,
 });
