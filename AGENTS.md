@@ -8,7 +8,7 @@ and the README documentation rule.
 
 The single source of truth for the release version is the git tag
 `vX.Y.Z` (for example `v2.11.0`). The release workflow
-(`.github/workflows/release.yml`) is tag-triggered and accepts only strict
+(`.forgejo/workflows/release.yml`) is tag-triggered and accepts only strict
 `MAJOR.MINOR.PATCH` tags.
 
 Two manifest files must always equal the tag with the leading `v`
@@ -59,7 +59,7 @@ For every release (in this exact order):
 4. Tag a lightweight tag locally (`git tag vX.Y.Z`) only after double-
    checking the two manifests match the tag.
 5. Push the commit, then push the tag (`git push origin vX.Y.Z`) to
-   trigger `.github/workflows/release.yml`.
+   trigger `.forgejo/workflows/release.yml`.
 
 ### Tag conventions
 
@@ -82,4 +82,4 @@ For every release (in this exact order):
 - `README.md` and `README.zh-CN.md` stay a slim backbone: overview,
   install, and usage, plus `--help` and OpenCode-skill pointers. The
   release and packaging contract stays out of the README; it lives in
-  `.github/workflows/release.yml`.
+  `.forgejo/workflows/release.yml`.
