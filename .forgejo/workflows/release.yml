@@ -16,6 +16,7 @@ jobs:
       - name: Verify release tag
         uses: https://forgejo.cloud1ful.com/actions/workflows/actions/native-release@main
         env:
+          NATIVE_RELEASE_MANIFEST: &release_manifest '{"artifacts":[{"key":"x86_64-unknown-linux-musl","suffix":"x86_64-unknown-linux-musl"},{"key":"aarch64-apple-darwin","suffix":"aarch64-apple-darwin"},{"key":"x86_64-pc-windows-msvc.exe","suffix":"x86_64-pc-windows-msvc.exe"},{"key":"x86_64-pc-windows-msvc.msi","suffix":"x86_64-pc-windows-msvc.msi"}],"sources":["Cargo.toml","package.json"],"releaseNotes":true}'
           RELEASE_TOKEN: ${{ github.token }}
         with:
           mode: verify
@@ -213,6 +214,8 @@ jobs:
     steps:
       - uses: https://forgejo.cloud1ful.com/actions/workflows/actions/native-release@main
         id: prepare
+        env:
+          NATIVE_RELEASE_MANIFEST: *release_manifest
         with:
           mode: prepare
           binary: phasegent
@@ -225,6 +228,7 @@ jobs:
 
       - uses: https://forgejo.cloud1ful.com/actions/workflows/actions/native-release@main
         env:
+          NATIVE_RELEASE_MANIFEST: *release_manifest
           NATIVE_RUN_ID: ${{ github.run_id }}
           RELEASE_TOKEN: ${{ github.token }}
         with:
@@ -240,6 +244,8 @@ jobs:
     steps:
       - uses: https://forgejo.cloud1ful.com/actions/workflows/actions/native-release@main
         id: prepare
+        env:
+          NATIVE_RELEASE_MANIFEST: *release_manifest
         with:
           mode: prepare
           binary: phasegent
@@ -252,6 +258,7 @@ jobs:
 
       - uses: https://forgejo.cloud1ful.com/actions/workflows/actions/native-release@main
         env:
+          NATIVE_RELEASE_MANIFEST: *release_manifest
           NATIVE_RUN_ID: ${{ github.run_id }}
           GH_RELEASE_APP_ID: ${{ secrets.GH_RELEASE_APP_ID }}
           GH_RELEASE_PRIVATE_KEY: ${{ secrets.GH_RELEASE_PRIVATE_KEY }}
@@ -265,26 +272,12 @@ jobs:
   homebrew:
     needs: github-release
     if: success() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    runs-on: aio
-    steps:
-      - uses: https://forgejo.cloud1ful.com/actions/workflows/actions/native-release@main
-        id: snapshot
-        with:
-          mode: homebrew-prepare
-          github_repository: cloudiful/phasegent
-          homebrew_formula: phasegent
-          binary: phasegent
-          publish: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
-
-      - uses: https://forgejo.cloud1ful.com/actions/workflows/actions/native-release@main
-        env:
-          GH_RELEASE_APP_ID: ${{ secrets.GH_RELEASE_APP_ID }}
-          GH_RELEASE_PRIVATE_KEY: ${{ secrets.GH_RELEASE_PRIVATE_KEY }}
-        with:
-          mode: homebrew-update
-          github_repository: cloudiful/phasegent
-          homebrew_formula: phasegent
-          binary: phasegent
-          directory: ${{ steps.snapshot.outputs.path }}
-          blob: ${{ steps.snapshot.outputs.blob }}
-          publish: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
+    uses: actions/workflows/.forgejo/workflows/homebrew.yml@main
+    with:
+      release_manifest: *release_manifest
+      github_repository: cloudiful/phasegent
+      binary: phasegent
+      homebrew_formula: phasegent
+    secrets:
+      GH_RELEASE_APP_ID: ${{ secrets.GH_RELEASE_APP_ID }}
+      GH_RELEASE_PRIVATE_KEY: ${{ secrets.GH_RELEASE_PRIVATE_KEY }}
