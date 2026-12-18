@@ -32,7 +32,7 @@ use super::process::run_bounded;
 
 /// Page size requested from `session.list`. Bounding the page keeps one
 /// response small enough to parse from a single bounded read.
-pub(crate) const MAX_PAGE_SIZE: usize = 200;
+pub(crate) const MAX_PAGE_SIZE: usize = 1000;
 
 /// One session reduced to the fields the occupancy check compares.
 /// `id` identifies the registry association, `directory` is the host's
@@ -123,6 +123,14 @@ pub(crate) trait OpenCodeApi {
     /// `GET /api/session/{id}`.
     fn session(&self, id: &str) -> Result<LocatedSession, ApiError>;
 
+    fn session_batch(&self, ids: &[String]) -> Vec<SessionRead> {
+        ids.iter().map(|id| timed_read(self, id)).collect()
+    }
+
+    fn preview_listing(&self) -> Option<Result<Vec<LocatedSession>, ApiError>> {
+        None
+    }
+
     /// `GET /api/session?[directory=...]&cursor=...`; no `directory`
     /// parameter at all when the request asks for the unfiltered listing.
     fn list(&self, request: &ListRequest) -> Result<SessionPage, ApiError>;
@@ -209,7 +217,40 @@ pub(crate) trait Inventory: Sync {
     fn refresh(&self, id: &str) -> Result<(), ApiError>;
 }
 
+pub(crate) type SessionRead = (Result<LocatedSession, ApiError>, std::time::Duration);
+
+fn timed_read(api: &(impl OpenCodeApi + ?Sized), id: &str) -> SessionRead {
+    let start = std::time::Instant::now();
+    (api.session(id), start.elapsed())
+}
+
 impl OpenCodeApi for ProcessOpenCodeApi {
+    fn session_batch(&self, ids: &[String]) -> Vec<SessionRead> {
+        if ids.len() < 2 {
+            return ids.iter().map(|id| timed_read(self, id)).collect();
+        }
+        std::thread::scope(|scope| {
+            let mut reads = Vec::with_capacity(ids.len());
+            for chunk in ids.chunks(4) {
+                let workers: Vec<_> = chunk
+                    .iter()
+                    .map(|id| {
+                        std::thread::Builder::new()
+                            .spawn_scoped(scope, move || timed_read(self, id))
+                    })
+                    .collect();
+                for worker in workers {
+                    reads.push(worker.ok().and_then(|w| w.join().ok()).unwrap_or_else(|| {
+                        (
+                            Err(ApiError::plain("session lookup worker failed")),
+                            std::time::Duration::ZERO,
+                        )
+                    }));
+                }
+            }
+            reads
+        })
+    }
     fn inventory(&self) -> Option<&dyn Inventory> {
         Some(self)
     }

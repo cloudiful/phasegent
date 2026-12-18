@@ -109,6 +109,7 @@ pub(crate) enum CleanupMode {
     /// moved, so a directory the close could not release stays until a
     /// later pass finds it free.
     Sync,
+    Acquire,
     /// `issue sync --no-clean`: writes nothing and probes nothing, so an
     /// OpenCode-associated candidate is conservatively reported as kept.
     Report,
@@ -122,7 +123,7 @@ impl CleanupMode {
     /// Whether this pass may relocate an idle member of the candidate's
     /// session family out of it. Only the close and prune chains may.
     pub(crate) fn may_move_sessions(self) -> bool {
-        matches!(self, Self::Close | Self::Prune)
+        matches!(self, Self::Close | Self::Prune | Self::Acquire)
     }
 
     /// Whether this pass reads the connected service's running-session set.
@@ -287,7 +288,11 @@ pub(crate) fn cleanup_closed_issue_worktrees_in_context(
     // The same per-repository lock every cooperating worktree operation uses
     // spans this pass's fresh checks, session moves, cache clearance and
     // removal. Read-only report/preview passes create no lock.
-    let _lock = if matches!(mode, CleanupMode::Close | CleanupMode::Sync) {
+    let managed_cleanup = matches!(
+        mode,
+        CleanupMode::Close | CleanupMode::Sync | CleanupMode::Acquire
+    );
+    let _lock = if managed_cleanup {
         match crate::worktree::operation_lock::acquire(&context.identity) {
             Ok(lock) => Some(lock),
             Err(error) => {
@@ -344,6 +349,27 @@ pub(crate) fn cleanup_closed_issue_worktrees_in_context(
         if !directory.exists() {
             continue;
         }
+        if mode == CleanupMode::Acquire {
+            let outside = std::env::current_dir()
+                .and_then(std::fs::canonicalize)
+                .and_then(|cwd| directory.canonicalize().map(|path| !cwd.starts_with(path)));
+            if !matches!(outside, Ok(true)) {
+                kept.push(kept_entry(
+                    issue,
+                    "acquire must preserve its current checkout",
+                    &record.worktree_path,
+                ));
+                continue;
+            }
+            if !record.tasks.iter().any(|task| {
+                task.issue == issue
+                    && Some(task.task_id) == allowed_scope.and_then(|scope| scope.task_id())
+            }) {
+                kept.push(kept_entry(issue, "acquire requires a matching durable task; verify legacy ownership with worktree prune --dryrun --verbose", &record.worktree_path));
+                continue;
+            }
+            closure.refresh();
+        }
         if !context.directory_scope_allowed(&directory, allowed_scope) {
             kept.push(kept_entry(
                 issue,
@@ -367,12 +393,13 @@ pub(crate) fn cleanup_closed_issue_worktrees_in_context(
         // session may be moved: a directory an open issue shares is kept,
         // and moving one of our sessions out of it would be a side effect
         // of a removal that must not happen.
+        let retry = (mode == CleanupMode::Acquire).then_some(record);
         if let Err(reason) = confirm_directory_associations(
             closure,
             issue,
             &context.records,
             &directory,
-            allowed_scope,
+            allowed_scope.filter(|_| retry.is_none()),
         ) {
             kept.push(kept_entry(issue, &reason, &record.worktree_path));
             continue;
@@ -400,7 +427,7 @@ pub(crate) fn cleanup_closed_issue_worktrees_in_context(
             mode,
             &context.identity,
             issue,
-            session,
+            retry,
             &directory,
             &record.worktree_path,
             cache.as_ref(),
@@ -415,6 +442,19 @@ pub(crate) fn cleanup_closed_issue_worktrees_in_context(
         // other untracked path untouched. Report mode performs no local or host
         // mutation at all, so it skips both this clearance and its re-check.
         if mode != CleanupMode::Report {
+            if mode == CleanupMode::Acquire
+                && cache.is_some()
+                && let Some(reason) = guard.keep_reason(
+                    CleanupMode::Verify,
+                    &target,
+                    &directory,
+                    &associated_sessions(&context.records, &directory),
+                    None,
+                )
+            {
+                kept.push(kept_entry(issue, &reason, &record.worktree_path));
+                continue;
+            }
             if let Err(reason) =
                 crate::worktree::cache::clear_cache_only(runner, &directory, cache.as_ref())
             {
@@ -436,7 +476,7 @@ pub(crate) fn cleanup_closed_issue_worktrees_in_context(
                 &target,
                 &context.identity,
                 issue,
-                session,
+                retry,
                 &directory,
                 closure,
                 allowed_scope,
@@ -452,7 +492,7 @@ pub(crate) fn cleanup_closed_issue_worktrees_in_context(
         // Run the removal from inside the candidate: it exists at this
         // point, while the close's own working directory may already be
         // a removed sibling by the time a later candidate is handled.
-        if inventory_main.is_none() && matches!(mode, CleanupMode::Close | CleanupMode::Sync) {
+        if inventory_main.is_none() && managed_cleanup {
             inventory_main = Some(target::resolve_main_checkout(
                 runner,
                 repo_path,
@@ -485,7 +525,7 @@ pub(crate) fn cleanup_closed_issue_worktrees_in_context(
             )),
         }
     }
-    if hosted_removed && matches!(mode, CleanupMode::Close | CleanupMode::Sync) {
+    if hosted_removed && managed_cleanup {
         let result = inventory_main
             .as_ref()
             .ok_or_else(|| "main checkout was not captured before removal".to_owned())
@@ -522,7 +562,7 @@ fn reverify_after_movement(
     mode: CleanupMode,
     identity: &str,
     issue: u64,
-    _session: Option<&str>,
+    retry: Option<&DirectoryRecord>,
     directory: &Path,
     worktree_path: &str,
     expected_cache: Option<&crate::worktree::cache::CacheInventory>,
@@ -569,6 +609,9 @@ fn reverify_after_movement(
                 "the candidate's directory record is gone after the moves ({worktree_path}); the directory survives"
             )
         })?;
+    if retry.is_some_and(|expected| fresh_record != expected) {
+        return Err("directory associations changed after relocation".to_owned());
+    }
     let fresh_local = candidate::local_guard(runner, identity, directory);
     if let Some(reason) = fresh_local.protected_reason {
         return Err(format!("the directory changed after the moves ({reason})"));
@@ -581,13 +624,12 @@ fn reverify_after_movement(
         issue,
         &fresh_context.records,
         directory,
-        allowed_scope,
+        allowed_scope.filter(|_| retry.is_none()),
     ) {
         return Err(format!(
             "the directory's association closures changed after the moves ({reason})"
         ));
     }
-    let _ = fresh_record;
     Ok(())
 }
 
@@ -604,7 +646,7 @@ fn recheck_after_cache(
     target: &TargetResolver<'_>,
     identity: &str,
     issue: u64,
-    _session: Option<&str>,
+    retry: Option<&DirectoryRecord>,
     directory: &Path,
     closure: &dyn closure::DirectoryIssueClosure,
     allowed_scope: Option<&crate::worktree::WorktreeScope>,
@@ -621,6 +663,9 @@ fn recheck_after_cache(
         };
     if !fresh_context.directory_scope_allowed(directory, allowed_scope) {
         return Err("scoped provider association requires provider-aware cleanup".to_owned());
+    }
+    if retry.is_some_and(|expected| !fresh_context.records.contains(expected)) {
+        return Err("directory associations changed before removal".to_owned());
     }
     if !fresh_context
         .records
@@ -641,7 +686,7 @@ fn recheck_after_cache(
         issue,
         &fresh_context.records,
         directory,
-        allowed_scope,
+        allowed_scope.filter(|_| retry.is_none()),
     )?;
     let associated = associated_sessions(&fresh_context.records, directory);
     // The host question is asked for every candidate, including a directory

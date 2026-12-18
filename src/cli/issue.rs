@@ -745,7 +745,13 @@ pub(crate) fn execute_issue_with_caller(
                     // and warnings stay on stderr. A known closer session is
                     // carried into the guarded cleanup; an unknown closer
                     // still cleans every directory the closed issue proves.
-                    let release_session = session.as_ref().map(|context| context.id.as_str());
+                    let release_session = session
+                        .as_ref()
+                        .map(|context| context.id.as_str())
+                        .filter(|id| {
+                            caller != CallerContext::Operator
+                                && std::env::var(crate::policy::SESSION_ENV).as_deref() == Ok(*id)
+                        });
                     let repo_path =
                         std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
                     // Resolve the verified main checkout before cleanup: a
@@ -964,7 +970,12 @@ pub(crate) fn execute_issue_with_caller(
                                                 .as_ref()
                                                 .map(|scope| scope.project.as_str()),
                                             issue_number: number,
-                                            session: release_session,
+                                            session: if caller == CallerContext::Operator {
+                                                session.as_ref().map(|context| context.id.as_str())
+                                            } else {
+                                                release_session
+                                            },
+                                            operator: caller == CallerContext::Operator,
                                         },
                                     )
                                     .warnings()

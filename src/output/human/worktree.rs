@@ -349,6 +349,12 @@ pub(crate) fn render_prune(value: &Value, context: &OutputContext) -> String {
             }
         }
         if !reasons.is_empty() {
+            let active = reasons.get("issue_open").copied().unwrap_or_default()
+                + reasons.get("running_session").copied().unwrap_or_default();
+            let attention = reasons.values().sum::<usize>() - active;
+            lines.row(format!(
+                "kept: active {active}, needs attention {attention} (use --verbose for details)"
+            ));
             lines.row(format!(
                 "kept reasons: {}",
                 reasons

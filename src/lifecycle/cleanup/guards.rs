@@ -101,17 +101,29 @@ impl CanonicalPaths {
                 );
             }
         }
-        match crate::worktree::is_clean(runner, directory) {
-            Ok(true) => match crate::worktree::cache::guard_clean_cache(directory) {
-                Ok(()) => LocalGuard::allowed(),
-                Err(reason) => LocalGuard::protected("probe_error", reason),
-            },
-            Ok(false) => match crate::worktree::cache::inspect(runner, directory) {
+        match crate::worktree::git::porcelain(runner, directory) {
+            Ok(status) if status.trim().is_empty() => {
+                match crate::worktree::cache::guard_clean_cache(directory) {
+                    Ok(()) => LocalGuard::allowed(),
+                    Err(reason) => LocalGuard::protected("probe_error", reason),
+                }
+            }
+            Ok(status) => match crate::worktree::cache::inspect(runner, directory) {
                 Ok(crate::worktree::cache::CacheInspection::CacheOnly(cache)) => {
                     LocalGuard::allowed_cache_only(cache)
                 }
                 Ok(crate::worktree::cache::CacheInspection::NotCacheOnly) => {
-                    LocalGuard::protected("dirty", "uncommitted or untracked files")
+                    let untracked = status
+                        .lines()
+                        .filter(|line| line.starts_with("?? "))
+                        .count();
+                    let other = status.lines().count() - untracked;
+                    LocalGuard::protected(
+                        "dirty",
+                        format!(
+                            "uncommitted or untracked files ({untracked} untracked entries, {other} other changes); inspect git status --short"
+                        ),
+                    )
                 }
                 Err(reason) => LocalGuard::protected("probe_error", reason),
             },
