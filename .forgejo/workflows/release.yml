@@ -1,0 +1,290 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    runs-on: aio
+    steps:
+      - name: Verify release tag
+        uses: https://forgejo.cloud1ful.com/actions/workflows/actions/native-release@main
+        env:
+          RELEASE_TOKEN: ${{ github.token }}
+        with:
+          mode: verify
+          binary: phasegent
+          publish: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
+
+  verify-bundles:
+    runs-on: aio
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Verify tag matches manifests
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF#refs/tags/}"
+          if [[ ! "$tag" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo "Release tag must be strict numeric vX.Y.Z: $tag" >&2
+            exit 1
+          fi
+          version="${tag#v}"
+          cargo_version="$(awk -F'"' '/^\[package\]/{p=1;next} /^\[/{p=0} p && /^version = /{print $2; exit}' Cargo.toml)"
+          package_version="$(sed -n 's/^[[:space:]]*"version":[[:space:]]*"\([^"]*\)".*/\1/p' package.json | head -n1)"
+          test "$cargo_version" = "$version"
+          test "$package_version" = "$version"
+
+      - name: Build and test plugin bundles
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATH="/usr/bin:$PATH"
+          test "$(bun --version)" = "1.4.5"
+          bun run build:plugin
+          bun run build:pi
+          git diff --exit-code -- assets/opencode/phasegent-worktree.js assets/pi/phasegent.js
+          bun run test:plugin
+
+  build:
+    needs: [verify, verify-bundles]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: aio
+            target: x86_64-unknown-linux-musl
+          - runner: macos-arm64
+            target: aarch64-apple-darwin
+          - runner: windows-amd64
+            target: x86_64-pc-windows-msvc
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Ensure Rust target
+        run: rustup target add ${{ matrix.target }}
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Prepare unprivileged musl toolchain
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          base="${RUNNER_TEMP:-${GITHUB_WORKSPACE:-}}"
+          if [[ -z "$base" ]]; then
+            echo "Missing runner temp and workspace" >&2
+            exit 1
+          fi
+          mkdir -p "$base"
+          root="$(mktemp -d "$base/phasegent-musl.XXXXXX")"
+          echo "PHASEGENT_MUSL_ROOT=$root" >> "$GITHUB_ENV"
+          mkdir -p "$root/debs" "$root/sysroot" "$root/bin"
+          (
+            cd "$root/debs"
+            apt-get download musl-tools musl-dev
+            for deb in ./*.deb; do
+              dpkg-deb -x "$deb" "$root/sysroot"
+            done
+          )
+          specs="$root/sysroot/usr/lib/x86_64-linux-musl/musl-gcc.specs"
+          sed -i \
+            -e "s|/usr/include/x86_64-linux-musl|$root/sysroot/usr/include/x86_64-linux-musl|g" \
+            -e "s|/usr/lib/x86_64-linux-musl|$root/sysroot/usr/lib/x86_64-linux-musl|g" \
+            "$specs"
+          cat > "$root/bin/musl-gcc" <<EOF
+          #!/bin/sh
+          exec gcc "\$@" -specs "$specs"
+          EOF
+          chmod +x "$root/bin/musl-gcc"
+          "$root/bin/musl-gcc" --version
+          echo "CC_x86_64_unknown_linux_musl=$root/bin/musl-gcc" >> "$GITHUB_ENV"
+          echo "CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=$root/bin/musl-gcc" >> "$GITHUB_ENV"
+          echo "CARGO_ENCODED_RUSTFLAGS=" >> "$GITHUB_ENV"
+
+      - name: Build release binary
+        run: cargo build --locked --release --bin phasegent --target ${{ matrix.target }} --features postgres,notify-dingtalk,notify-email
+
+      - name: Clean up unprivileged musl toolchain
+        if: always() && runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="${PHASEGENT_MUSL_ROOT:-}"
+          if [[ -z "$root" ]]; then
+            exit 0
+          fi
+          base="${RUNNER_TEMP:-${GITHUB_WORKSPACE:-}}"
+          if [[ -z "$base" ]]; then
+            echo "Missing runner temp and workspace" >&2
+            exit 1
+          fi
+          if [[ "$(dirname -- "$root")" != "$base" || ! "$(basename -- "$root")" =~ ^phasegent-musl\.[A-Za-z0-9]{6}$ ]]; then
+            echo "Refusing to remove unexpected musl workspace: $root" >&2
+            exit 1
+          fi
+          rm -rf -- "$root"
+
+      - name: Prepare artifact (Unix)
+        if: runner.os != 'Windows'
+        run: cp target/${{ matrix.target }}/release/phasegent phasegent-${{ github.ref_name }}-${{ matrix.target }}
+
+      - name: Prepare artifact (Windows)
+        if: runner.os == 'Windows'
+        run: cp target/${{ matrix.target }}/release/phasegent.exe phasegent-${{ github.ref_name }}-${{ matrix.target }}.exe
+
+      - name: Test Windows MSI PowerShell regressions
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          pwsh -NoProfile -File tests/windows_installer/queries.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          pwsh -NoProfile -File tests/windows_installer/rows.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          pwsh -NoProfile -File tests/windows_installer/cleanup.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Build and validate Windows MSI
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = if ($env:RUNNER_TEMP) { $env:RUNNER_TEMP } else { $env:GITHUB_WORKSPACE }
+          New-Item -ItemType Directory -Path $root -Force | Out-Null
+          $toolPath = Join-Path $root ("phasegent-wix-" + [guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Path $toolPath | Out-Null
+          try {
+            dotnet tool install wix --version 6.0.2 --tool-path $toolPath
+            if ($LASTEXITCODE -ne 0) { throw "dotnet tool install failed with exit code $LASTEXITCODE" }
+            $env:PATH = "$toolPath;$env:PATH"
+            ./scripts/build-windows-msi.ps1 -ExecutablePath "target/${{ matrix.target }}/release/phasegent.exe" -Tag $env:GITHUB_REF_NAME -OutputPath "phasegent-$($env:GITHUB_REF_NAME)-${{ matrix.target }}.msi"
+          }
+          finally {
+            Remove-Item -LiteralPath $toolPath -Recurse -Force -ErrorAction Stop
+          }
+
+      - name: Upload artifact (Unix)
+        if: runner.os != 'Windows'
+        uses: https://code.forgejo.org/forgejo/upload-artifact@v4
+        with:
+          overwrite: true
+          name: native-${{ github.run_id }}-${{ matrix.target }}
+          path: phasegent-${{ github.ref_name }}-${{ matrix.target }}
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Upload artifact (Windows)
+        if: runner.os == 'Windows'
+        uses: https://code.forgejo.org/forgejo/upload-artifact@v4
+        with:
+          overwrite: true
+          name: native-${{ github.run_id }}-${{ matrix.target }}.exe
+          path: phasegent-${{ github.ref_name }}-${{ matrix.target }}.exe
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Upload artifact (Windows MSI)
+        if: runner.os == 'Windows'
+        uses: https://code.forgejo.org/forgejo/upload-artifact@v4
+        with:
+          overwrite: true
+          name: native-${{ github.run_id }}-${{ matrix.target }}.msi
+          path: phasegent-${{ github.ref_name }}-${{ matrix.target }}.msi
+          if-no-files-found: error
+          retention-days: 7
+
+  aggregate:
+    needs: build
+    runs-on: aio
+    steps:
+      - uses: https://forgejo.cloud1ful.com/actions/workflows/actions/native-release@main
+        id: prepare
+        with:
+          mode: prepare
+          binary: phasegent
+          publish: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
+
+      - uses: https://code.forgejo.org/forgejo/download-artifact@v4
+        with:
+          pattern: native-${{ github.run_id }}-*
+          path: ${{ steps.prepare.outputs.path }}
+
+      - uses: https://forgejo.cloud1ful.com/actions/workflows/actions/native-release@main
+        env:
+          NATIVE_RUN_ID: ${{ github.run_id }}
+          RELEASE_TOKEN: ${{ github.token }}
+        with:
+          mode: aggregate
+          binary: phasegent
+          directory: ${{ steps.prepare.outputs.path }}
+          publish: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
+
+  github-release:
+    needs: build
+    if: success() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: aio
+    steps:
+      - uses: https://forgejo.cloud1ful.com/actions/workflows/actions/native-release@main
+        id: prepare
+        with:
+          mode: prepare
+          binary: phasegent
+          publish: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
+
+      - uses: https://code.forgejo.org/forgejo/download-artifact@v4
+        with:
+          pattern: native-${{ github.run_id }}-*
+          path: ${{ steps.prepare.outputs.path }}
+
+      - uses: https://forgejo.cloud1ful.com/actions/workflows/actions/native-release@main
+        env:
+          NATIVE_RUN_ID: ${{ github.run_id }}
+          GH_RELEASE_APP_ID: ${{ secrets.GH_RELEASE_APP_ID }}
+          GH_RELEASE_PRIVATE_KEY: ${{ secrets.GH_RELEASE_PRIVATE_KEY }}
+        with:
+          mode: github
+          github_repository: cloudiful/phasegent
+          binary: phasegent
+          directory: ${{ steps.prepare.outputs.path }}
+          publish: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
+
+  homebrew:
+    needs: github-release
+    if: success() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: aio
+    steps:
+      - uses: https://forgejo.cloud1ful.com/actions/workflows/actions/native-release@main
+        id: snapshot
+        with:
+          mode: homebrew-prepare
+          github_repository: cloudiful/phasegent
+          homebrew_formula: phasegent
+          binary: phasegent
+          publish: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
+
+      - uses: https://forgejo.cloud1ful.com/actions/workflows/actions/native-release@main
+        env:
+          GH_RELEASE_APP_ID: ${{ secrets.GH_RELEASE_APP_ID }}
+          GH_RELEASE_PRIVATE_KEY: ${{ secrets.GH_RELEASE_PRIVATE_KEY }}
+        with:
+          mode: homebrew-update
+          github_repository: cloudiful/phasegent
+          homebrew_formula: phasegent
+          binary: phasegent
+          directory: ${{ steps.snapshot.outputs.path }}
+          blob: ${{ steps.snapshot.outputs.blob }}
+          publish: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}

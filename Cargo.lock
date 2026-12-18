@@ -164,8 +164,7 @@ dependencies = [
 [[package]]
 name = "cloudiful-notifier"
 version = "0.3.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f95995fc075572ce05a20eedbbc928f6facfde648648c42e2edd846004accb6a"
+source = "git+https://github.com/cloudiful/notifier.git?tag=v0.3.2#d357d779d674205e658ac0132de74d7a6d51a92f"
 dependencies = [
  "base64 0.23.1",
  "hmac",

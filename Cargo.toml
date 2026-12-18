@@ -19,7 +19,7 @@ notify-email = ["cloudiful-notifier/email"]
 
 [dependencies]
 async-trait = "0.1.92"
-cloudiful-notifier = { version = "0.3.2", default-features = false, features = ["ntfy", "webhook"] }
+cloudiful-notifier = { version = "0.3.2", git = "https://github.com/cloudiful/notifier.git", tag = "v0.3.2", default-features = false, features = ["ntfy", "webhook"] }
 console = "0.16"
 directories = "6.0"
 indicatif = "0.18"
