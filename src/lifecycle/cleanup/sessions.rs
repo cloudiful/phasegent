@@ -31,7 +31,7 @@
 //! the `worktree prune` preview, so a preview reports exactly the blockers
 //! the removal stage would meet and never promises a move it cannot prove.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use super::CleanupMode;
@@ -229,11 +229,18 @@ pub(crate) fn finalize_family_with(
     // Every occupant must be proven to belong to the family before anything
     // may be moved.
     let mut movable: Vec<String> = Vec::with_capacity(hosted.len());
+    let mut validated_ancestors: BTreeMap<String, (bool, usize)> = BTreeMap::new();
     for (id, parent) in &hosted {
         let related = if family.iter().any(|root| root == id) {
             true
         } else {
-            match lineage(api, id, parent.as_deref(), &family) {
+            match lineage_cached(
+                api,
+                id,
+                parent.as_deref(),
+                &family,
+                &mut validated_ancestors,
+            ) {
                 Ok(related) => related,
                 Err(reason) => return FamilyOutcome::Keep(reason),
             }
@@ -503,26 +510,57 @@ fn lineage(
     start: Option<&str>,
     family: &[String],
 ) -> Result<bool, String> {
+    lineage_cached(api, id, start, family, &mut BTreeMap::new())
+}
+
+fn lineage_cached(
+    api: &dyn HostApi,
+    id: &str,
+    start: Option<&str>,
+    family: &[String],
+    validated: &mut BTreeMap<String, (bool, usize)>,
+) -> Result<bool, String> {
     let mut parent = match start {
         None => return Ok(false),
         Some(parent) => parent.to_owned(),
     };
     let mut visited: BTreeSet<String> = BTreeSet::new();
     visited.insert(id.to_owned());
-    for _ in 0..MAX_PARENT_EDGES {
+    let mut path: Vec<String> = Vec::new();
+    for step in 0..MAX_PARENT_EDGES {
         if !owns_session(&parent) {
             return Err(format!(
                 "the parent lineage of OpenCode session '{id}' names an unusable parent '{parent}'"
             ));
         }
         if family.iter().any(|root| root == &parent) {
+            for (index, ancestor) in path.iter().enumerate() {
+                validated.insert(ancestor.clone(), (true, step - index + 1));
+            }
             return Ok(true);
+        }
+        if visited.contains(&parent) {
+            return Err(format!(
+                "the parent lineage of OpenCode session '{id}' is cyclic"
+            ));
+        }
+        if let Some(&(related, cost)) = validated.get(&parent) {
+            if step + cost > MAX_PARENT_EDGES {
+                return Err(format!(
+                    "the parent lineage of OpenCode session '{id}' exceeds the {MAX_PARENT_EDGES}-edge limit"
+                ));
+            }
+            for (index, ancestor) in path.iter().enumerate() {
+                validated.insert(ancestor.clone(), (related, step - index + cost));
+            }
+            return Ok(related);
         }
         if !visited.insert(parent.clone()) {
             return Err(format!(
                 "the parent lineage of OpenCode session '{id}' is cyclic"
             ));
         }
+        path.push(parent.clone());
         let located = match api.session(&parent) {
             Ok(located) => located,
             Err(error) => {
@@ -545,7 +583,12 @@ fn lineage(
             ));
         }
         parent = match located.parent_id {
-            None => return Ok(false),
+            None => {
+                for (index, ancestor) in path.iter().enumerate() {
+                    validated.insert(ancestor.clone(), (false, step - index + 1));
+                }
+                return Ok(false);
+            }
             Some(next) => next,
         };
     }

@@ -488,11 +488,31 @@ impl ComposedIssueStateSource {
         issue: u64,
         route_provider: &str,
         route_project: Option<&str>,
+        exact_task: bool,
         read: impl FnOnce() -> Result<Option<IssueStateFact>, LookupError>,
     ) -> IssueClosure {
         let scopes = match self.links.scopes(repo_path, issue) {
             Ok(scopes) => scopes,
             Err(reason) => return IssueClosure::Keep(reason),
+        };
+        let scopes = if exact_task && !scopes.is_empty() {
+            let matching: Vec<LinkScope> = scopes
+                .iter()
+                .filter(|scope| {
+                    scope.provider == route_provider
+                        && route_project == Some(scope.project.as_str())
+                })
+                .cloned()
+                .collect();
+            if matching.is_empty() {
+                let project = route_project.unwrap_or_default();
+                return self.scope_failure(format!(
+                    "issue {issue} has no link scope matching its durable task '{route_provider}/{project}'; refusing to guess a provider"
+                ));
+            }
+            matching
+        } else {
+            scopes
         };
         // Distinct (provider, project) scopes: more than one is ambiguous and
         // must be kept rather than dispatched to a guessed provider.
@@ -540,7 +560,12 @@ impl ComposedIssueStateSource {
             }
             Err(reason) => return self.lookup_error(reason),
         };
-        if let Some((_, project)) = &scope
+        let confirm_project = match &scope {
+            Some((_, project)) => Some(project.as_str()),
+            None if exact_task => route_project,
+            None => None,
+        };
+        if let Some(project) = confirm_project
             && let Some(agrees) = project_agrees(project, &fact)
             && !agrees
         {
@@ -582,7 +607,14 @@ impl ComposedIssueStateSource {
             }
             Ok(Some(route_fact.into_fact()))
         };
-        self.decide_with(repo_path, issue, task.provider, Some(task.project), read)
+        self.decide_with(
+            repo_path,
+            issue,
+            task.provider,
+            Some(task.project),
+            true,
+            read,
+        )
     }
 
     /// The verdict for one other number the directory is associated with.
@@ -602,7 +634,7 @@ impl ComposedIssueStateSource {
         let provider = route_fact.provider.clone();
         let project = route_fact.project.clone();
         let fact = route_fact.into_fact();
-        self.decide_with(repo_path, issue, &provider, Some(&project), || {
+        self.decide_with(repo_path, issue, &provider, Some(&project), false, || {
             Ok(Some(fact))
         })
     }

@@ -94,6 +94,14 @@ enum SyncCandidate<'a> {
     Legacy(u64),
 }
 
+const MAX_SYNC_READERS: usize = 4;
+
+enum ReadSlot<'scope> {
+    Ready(Result<IssueSummary, PhasegentError>),
+    Failed(PhasegentError),
+    Handle(std::thread::ScopedJoinHandle<'scope, Result<IssueSummary, PhasegentError>>),
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn run_sync_scopes(
     get_issue: &dyn Fn(u64) -> Result<IssueSummary, PhasegentError>,
@@ -172,124 +180,154 @@ pub(super) fn run_sync_scopes(
             SyncCandidate::Task(task) => (task.issue, 0u8, task.task_id),
             SyncCandidate::Legacy(issue) => (*issue, 1u8, 0),
         });
-        for candidate in candidates {
-            let (issue, task) = match candidate {
-                SyncCandidate::Task(task) => (task.issue, Some(task)),
-                SyncCandidate::Legacy(issue) => (issue, None),
-            };
-            let read = match task {
-                Some(task) => match task_provider {
-                    Some(resolver) => {
-                        let dispatcher =
-                            resolver.provider_for(&storage.connection, task.task_id)?;
-                        dispatcher.get_issue(issue)
-                    }
-                    None => get_issue(issue),
-                },
-                None => get_issue(issue),
-            };
-            let summary = match read {
-                Ok(summary) => {
-                    report.checked += 1;
-                    summary
-                }
-                Err(PhasegentError::NotFound { .. }) => {
-                    report.checked += 1;
-                    report.not_found += 1;
-                    continue;
-                }
-                Err(error) => {
-                    if all && let Some(status) = repository_redirect_status(&error) {
-                        let reported_provider = candidate_provider(task, &provider);
-                        let reason = crate::worktree::bounded(&format!(
-                            "repository get returned HTTP {status} redirect; skipped in --all mode"
-                        ));
-                        let dedup_key = (
-                            scope.repo_identity.clone(),
-                            issue,
-                            reported_provider.clone(),
-                            String::new(),
-                            0,
-                            reason.clone(),
-                        );
-                        if skipped_seen.insert(dedup_key) {
-                            report.skipped_associations.push(SyncSkippedAssociation {
-                                repo_identity: scope.repo_identity.clone(),
-                                provider: reported_provider,
-                                issue,
-                                reason,
-                            });
+        let mut pending = candidates.into_iter();
+        let outcome: Result<(), PhasegentError> = std::thread::scope(|threads| {
+            let mut in_flight: std::collections::VecDeque<(SyncCandidate<'_>, ReadSlot<'_>)> =
+                std::collections::VecDeque::new();
+            loop {
+                while in_flight.len() < MAX_SYNC_READERS {
+                    let Some(candidate) = pending.next() else {
+                        break;
+                    };
+                    let (read_issue, read_task_id) = match &candidate {
+                        SyncCandidate::Task(task) => (task.issue, Some(task.task_id)),
+                        SyncCandidate::Legacy(issue) => (*issue, None),
+                    };
+                    let slot = match read_task_id.zip(task_provider) {
+                        Some((task_id, resolver)) => {
+                            match resolver.provider_for(&storage.connection, task_id) {
+                                Ok(dispatcher) => ReadSlot::Handle(
+                                    threads.spawn(move || dispatcher.get_issue(read_issue)),
+                                ),
+                                Err(error) => ReadSlot::Failed(error),
+                            }
                         }
+                        None => ReadSlot::Ready(get_issue(read_issue)),
+                    };
+                    in_flight.push_back((candidate, slot));
+                }
+                let Some((candidate, slot)) = in_flight.pop_front() else {
+                    break;
+                };
+                let (issue, task) = match candidate {
+                    SyncCandidate::Task(task) => (task.issue, Some(task)),
+                    SyncCandidate::Legacy(issue) => (issue, None),
+                };
+                let read = match slot {
+                    ReadSlot::Failed(error) => return Err(error),
+                    ReadSlot::Ready(read) => read,
+                    ReadSlot::Handle(handle) => match handle.join() {
+                        Ok(read) => read,
+                        Err(payload) => std::panic::resume_unwind(payload),
+                    },
+                };
+                let summary = match read {
+                    Ok(summary) => {
+                        report.checked += 1;
+                        summary
+                    }
+                    Err(PhasegentError::NotFound { .. }) => {
+                        report.checked += 1;
+                        report.not_found += 1;
                         continue;
                     }
-                    return Err(error);
-                }
-            };
-            if !summary.state.eq_ignore_ascii_case("closed") {
-                report.not_closed += 1;
-                continue;
-            }
-            let allowed_scope =
-                allowed_scope_for(task, issue, provider.scope, provider.legacy_numeric_leases);
-            let entry = if mode != SyncMode::Report {
-                let context = match CleanupContext::load(storage, &scope.repo_identity) {
-                    Ok(context) => context,
-                    Err(reason) => {
-                        report.skipped_repos.push(super::SyncSkippedRepo {
-                            repo_identity: scope.repo_identity.clone(),
-                            reason: format!("issue {issue}: {reason}"),
-                        });
-                        continue;
+                    Err(error) => {
+                        if all && let Some(status) = repository_redirect_status(&error) {
+                            let reported_provider = candidate_provider(task, &provider);
+                            let reason = crate::worktree::bounded(&format!(
+                                "repository get returned HTTP {status} redirect; skipped in --all mode"
+                            ));
+                            let dedup_key = (
+                                scope.repo_identity.clone(),
+                                issue,
+                                reported_provider.clone(),
+                                String::new(),
+                                0,
+                                reason.clone(),
+                            );
+                            if skipped_seen.insert(dedup_key) {
+                                report.skipped_associations.push(SyncSkippedAssociation {
+                                    repo_identity: scope.repo_identity.clone(),
+                                    provider: reported_provider,
+                                    issue,
+                                    reason,
+                                });
+                            }
+                            continue;
+                        }
+                        return Err(error);
                     }
                 };
-                let closure = crate::cli::issue_closure::CurrentIssueClosure::new_task_aware(
-                    &scope.repo_path,
-                    provider.role,
-                    provider.context.clone(),
-                );
-                let main = surviving_main.get_or_init(|| {
-                    crate::lifecycle::cleanup::target::resolve_main_checkout(
-                        runner,
+                if !summary.state.eq_ignore_ascii_case("closed") {
+                    report.not_closed += 1;
+                    continue;
+                }
+                let allowed_scope =
+                    allowed_scope_for(task, issue, provider.scope, provider.legacy_numeric_leases);
+                let entry = if mode != SyncMode::Report {
+                    let context = match CleanupContext::load(storage, &scope.repo_identity) {
+                        Ok(context) => context,
+                        Err(reason) => {
+                            report.skipped_repos.push(super::SyncSkippedRepo {
+                                repo_identity: scope.repo_identity.clone(),
+                                reason: format!("issue {issue}: {reason}"),
+                            });
+                            continue;
+                        }
+                    };
+                    let closure = crate::cli::issue_closure::CurrentIssueClosure::new_task_aware(
                         &scope.repo_path,
+                        provider.role,
+                        provider.context.clone(),
+                    );
+                    let main = surviving_main.get_or_init(|| {
+                        crate::lifecycle::cleanup::target::resolve_main_checkout(
+                            runner,
+                            &scope.repo_path,
+                            &scope.repo_identity,
+                        )
+                    });
+                    let cleanup_root = main.resolve().unwrap_or(&scope.repo_path);
+                    let outcome = cleanup_closed_issue_worktrees_in_context(
+                        runner,
+                        &inventory,
+                        if mode == SyncMode::Acquire {
+                            CleanupMode::Acquire
+                        } else {
+                            CleanupMode::Sync
+                        },
+                        Some(storage),
+                        context,
+                        cleanup_root,
+                        issue,
+                        None,
+                        &closure,
+                        allowed_scope.as_ref(),
+                    );
+                    issue_entry(&scope.repo_identity, issue, &summary.state, outcome)
+                } else {
+                    report_entry(
+                        runner,
                         &scope.repo_identity,
+                        &scope.records,
+                        issue,
+                        &summary.state,
+                        allowed_scope.as_ref(),
                     )
-                });
-                let cleanup_root = main.resolve().unwrap_or(&scope.repo_path);
-                let outcome = cleanup_closed_issue_worktrees_in_context(
-                    runner,
-                    &inventory,
-                    if mode == SyncMode::Acquire {
-                        CleanupMode::Acquire
-                    } else {
-                        CleanupMode::Sync
-                    },
-                    Some(storage),
-                    context,
-                    cleanup_root,
-                    issue,
-                    None,
-                    &closure,
-                    allowed_scope.as_ref(),
-                );
-                issue_entry(&scope.repo_identity, issue, &summary.state, outcome)
-            } else {
-                report_entry(
-                    runner,
-                    &scope.repo_identity,
-                    &scope.records,
-                    issue,
-                    &summary.state,
-                    allowed_scope.as_ref(),
-                )
-            };
-            report.cleaned += entry.cleaned;
-            report.kept += entry
-                .directories
-                .iter()
-                .filter(|directory| directory.action == "kept" || directory.action == "would_keep")
-                .count() as u64;
-            report.issues.push(entry);
-        }
+                };
+                report.cleaned += entry.cleaned;
+                report.kept += entry
+                    .directories
+                    .iter()
+                    .filter(|directory| {
+                        directory.action == "kept" || directory.action == "would_keep"
+                    })
+                    .count() as u64;
+                report.issues.push(entry);
+            }
+            Ok(())
+        });
+        outcome?;
     }
     report.skipped_associations.sort_by(|left, right| {
         (

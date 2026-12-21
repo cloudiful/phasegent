@@ -87,7 +87,7 @@ pub(crate) fn execute_issue_with_caller(
     // its own provider inside the sync module, so it never enters the
     // capability table below. Managed sessions without a role fail closed
     // before any provider or storage access.
-    if let IssueCommand::Sync { all, no_clean } = &command {
+    if let IssueCommand::Sync { all, no_clean, .. } = &command {
         if caller.is_managed_without_role() {
             return super::managed_denial("issue sync");
         }

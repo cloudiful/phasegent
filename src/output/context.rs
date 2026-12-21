@@ -156,6 +156,7 @@ pub enum HumanView {
     IssueSearch,
     /// The curated `issue create`, `issue update`, and `issue close` rendering.
     IssueWrite,
+    IssueSync,
     /// The curated `status next` rendering.
     StatusNext,
     /// The curated `status set` and `status advance` rendering.
@@ -406,6 +407,7 @@ pub fn view_for(command: &Command) -> HumanView {
         Command::Issue(
             IssueCommand::Create { .. } | IssueCommand::Update { .. } | IssueCommand::Close { .. },
         ) => HumanView::IssueWrite,
+        Command::Issue(IssueCommand::Sync { verbose: false, .. }) => HumanView::IssueSync,
         Command::Status(StatusCommand::Next { .. }) => HumanView::StatusNext,
         Command::Status(StatusCommand::Set { .. } | StatusCommand::Advance { .. }) => {
             HumanView::StatusTransition

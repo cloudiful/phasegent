@@ -28,6 +28,7 @@ pub(crate) fn render(view: HumanView, value: &Value, context: &OutputContext) ->
         HumanView::IssueDetail => issue::render_detail(value, context),
         HumanView::IssueSearch => issue::render_search(value, context),
         HumanView::IssueWrite => issue::render_write(value, context),
+        HumanView::IssueSync => issue::render_sync(value, context),
         HumanView::StatusNext => status::render_next(value, context),
         HumanView::StatusTransition => status::render_transition(value, context),
         HumanView::StatusList => status::render_list(value, context),
