@@ -5,7 +5,7 @@
 //! the shared close-time cleanup guards. `--no-clean` classifies the same
 //! candidates and writes nothing.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::infra::storage::Storage;
 use crate::lifecycle::AutoCleanupOutcome;
@@ -20,7 +20,7 @@ use crate::worktree::host::production;
 use crate::worktree::{WorktreeError, WorktreeRunner};
 
 use super::scopes::{IntoProviderError, RepoScope, resolve_scopes};
-use super::{SyncDirectoryReport, SyncIssueReport, SyncMode, SyncReport};
+use super::{SyncDirectoryReport, SyncIssueReport, SyncMode, SyncReport, SyncSkippedAssociation};
 
 pub(crate) struct SyncSetup {
     pub(crate) storage: Storage,
@@ -89,6 +89,11 @@ pub(crate) trait TaskProviderResolver {
     ) -> Result<crate::providers::ProviderDispatcher, PhasegentError>;
 }
 
+enum SyncCandidate<'a> {
+    Task(&'a crate::worktree::DirectoryTask),
+    Legacy(u64),
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn run_sync_scopes(
     get_issue: &dyn Fn(u64) -> Result<IssueSummary, PhasegentError>,
@@ -103,6 +108,7 @@ pub(super) fn run_sync_scopes(
 ) -> Result<SyncReport, PhasegentError> {
     let mut report = SyncReport::new(mode, all);
     report.skipped_repos = skipped;
+    let mut skipped_seen: BTreeSet<(String, u64, String, String, u64, String)> = BTreeSet::new();
     let api = production();
     for scope in scopes {
         let surviving_main = std::cell::OnceCell::new();
@@ -110,54 +116,121 @@ pub(super) fn run_sync_scopes(
             api: &api,
             pending: std::cell::RefCell::new(Vec::new()),
         };
-        let issues: BTreeSet<u64> = scope
+        let mut tasks: BTreeMap<i64, &crate::worktree::DirectoryTask> = BTreeMap::new();
+        for task in scope.records.iter().flat_map(|record| record.tasks.iter()) {
+            tasks.entry(task.task_id).or_insert(task);
+        }
+        let mut legacy_issues = BTreeSet::new();
+        for association in scope
             .records
             .iter()
-            .flat_map(|record| record.issue_numbers())
-            .collect();
-        for issue in issues {
-            report.checked += 1;
-            let task = scope
-                .records
-                .iter()
-                .flat_map(|record| record.tasks.iter())
-                .find(|task| task.issue == issue);
-            let summary = match task {
+            .flat_map(|record| record.legacy_issues.iter())
+        {
+            if let Some(reason) = legacy_association_skip_reason(
+                association,
+                provider.scope,
+                provider.legacy_numeric_leases,
+            ) {
+                let dedup_key = (
+                    scope.repo_identity.clone(),
+                    association.issue,
+                    association.provider.clone(),
+                    association.project.clone(),
+                    association.external_id,
+                    reason.clone(),
+                );
+                if skipped_seen.insert(dedup_key) {
+                    let reported_provider = if association.provider.is_empty() {
+                        provider
+                            .scope
+                            .map(|(provider, _)| provider)
+                            .unwrap_or("unknown")
+                            .to_owned()
+                    } else {
+                        association.provider.clone()
+                    };
+                    report.skipped_associations.push(SyncSkippedAssociation {
+                        repo_identity: scope.repo_identity.clone(),
+                        provider: reported_provider,
+                        issue: association.issue,
+                        reason,
+                    });
+                }
+            } else {
+                legacy_issues.insert(association.issue);
+            }
+        }
+        let mut candidates: Vec<SyncCandidate<'_>> =
+            tasks.values().copied().map(SyncCandidate::Task).collect();
+        let task_issues: BTreeSet<u64> = tasks.values().map(|task| task.issue).collect();
+        for issue in legacy_issues {
+            if !task_issues.contains(&issue) {
+                candidates.push(SyncCandidate::Legacy(issue));
+            }
+        }
+        candidates.sort_by_key(|candidate| match candidate {
+            SyncCandidate::Task(task) => (task.issue, 0u8, task.task_id),
+            SyncCandidate::Legacy(issue) => (*issue, 1u8, 0),
+        });
+        for candidate in candidates {
+            let (issue, task) = match candidate {
+                SyncCandidate::Task(task) => (task.issue, Some(task)),
+                SyncCandidate::Legacy(issue) => (issue, None),
+            };
+            let read = match task {
                 Some(task) => match task_provider {
                     Some(resolver) => {
                         let dispatcher =
                             resolver.provider_for(&storage.connection, task.task_id)?;
-                        match dispatcher.get_issue(issue) {
-                            Ok(summary) => summary,
-                            Err(PhasegentError::NotFound { .. }) => {
-                                report.not_found += 1;
-                                continue;
-                            }
-                            Err(error) => return Err(error),
-                        }
+                        dispatcher.get_issue(issue)
                     }
-                    None => match get_issue(issue) {
-                        Ok(summary) => summary,
-                        Err(PhasegentError::NotFound { .. }) => {
-                            report.not_found += 1;
-                            continue;
-                        }
-                        Err(error) => return Err(error),
-                    },
+                    None => get_issue(issue),
                 },
-                None => match get_issue(issue) {
-                    Ok(summary) => summary,
-                    Err(PhasegentError::NotFound { .. }) => {
-                        report.not_found += 1;
+                None => get_issue(issue),
+            };
+            let summary = match read {
+                Ok(summary) => {
+                    report.checked += 1;
+                    summary
+                }
+                Err(PhasegentError::NotFound { .. }) => {
+                    report.checked += 1;
+                    report.not_found += 1;
+                    continue;
+                }
+                Err(error) => {
+                    if all && let Some(status) = repository_redirect_status(&error) {
+                        let reported_provider = candidate_provider(task, &provider);
+                        let reason = crate::worktree::bounded(&format!(
+                            "repository get returned HTTP {status} redirect; skipped in --all mode"
+                        ));
+                        let dedup_key = (
+                            scope.repo_identity.clone(),
+                            issue,
+                            reported_provider.clone(),
+                            String::new(),
+                            0,
+                            reason.clone(),
+                        );
+                        if skipped_seen.insert(dedup_key) {
+                            report.skipped_associations.push(SyncSkippedAssociation {
+                                repo_identity: scope.repo_identity.clone(),
+                                provider: reported_provider,
+                                issue,
+                                reason,
+                            });
+                        }
                         continue;
                     }
-                    Err(error) => return Err(error),
-                },
+                    return Err(error);
+                }
             };
             if !summary.state.eq_ignore_ascii_case("closed") {
                 report.not_closed += 1;
                 continue;
             }
+            let allowed_scope =
+                allowed_scope_for(task, issue, provider.scope, provider.legacy_numeric_leases);
             let entry = if mode != SyncMode::Report {
                 let context = match CleanupContext::load(storage, &scope.repo_identity) {
                     Ok(context) => context,
@@ -196,8 +269,7 @@ pub(super) fn run_sync_scopes(
                     issue,
                     None,
                     &closure,
-                    allowed_scope_for(task, issue, provider.scope, provider.legacy_numeric_leases)
-                        .as_ref(),
+                    allowed_scope.as_ref(),
                 );
                 issue_entry(&scope.repo_identity, issue, &summary.state, outcome)
             } else {
@@ -207,8 +279,7 @@ pub(super) fn run_sync_scopes(
                     &scope.records,
                     issue,
                     &summary.state,
-                    allowed_scope_for(task, issue, provider.scope, provider.legacy_numeric_leases)
-                        .as_ref(),
+                    allowed_scope.as_ref(),
                 )
             };
             report.cleaned += entry.cleaned;
@@ -220,7 +291,108 @@ pub(super) fn run_sync_scopes(
             report.issues.push(entry);
         }
     }
+    report.skipped_associations.sort_by(|left, right| {
+        (
+            left.repo_identity.as_str(),
+            left.issue,
+            left.provider.as_str(),
+            left.reason.as_str(),
+        )
+            .cmp(&(
+                right.repo_identity.as_str(),
+                right.issue,
+                right.provider.as_str(),
+                right.reason.as_str(),
+            ))
+    });
     Ok(report)
+}
+
+fn repository_redirect_status(error: &PhasegentError) -> Option<u16> {
+    match error {
+        PhasegentError::Http {
+            operation, status, ..
+        } if operation == "repository get" && matches!(*status, 301 | 308) => Some(*status),
+        _ => None,
+    }
+}
+
+fn candidate_provider(
+    task: Option<&crate::worktree::DirectoryTask>,
+    provider: &SyncProviderScope<'_>,
+) -> String {
+    if let Some(provider) = task
+        .and_then(|task| task.provider.as_deref())
+        .map(str::trim)
+        .filter(|provider| !provider.is_empty())
+    {
+        return provider.to_owned();
+    }
+    provider
+        .scope
+        .map(|(provider, _)| provider.to_owned())
+        .unwrap_or_else(|| "unknown".to_owned())
+}
+
+fn legacy_association_skip_reason(
+    association: &crate::worktree::DirectoryLegacyIssue,
+    provider_scope: Option<(&str, &str)>,
+    legacy_numeric_leases: bool,
+) -> Option<String> {
+    let scoped = !association.provider.is_empty()
+        || !association.project.is_empty()
+        || association.external_id != 0;
+    if !scoped {
+        if legacy_numeric_leases {
+            return None;
+        }
+        let provider = match provider_scope {
+            Some((provider, _)) => format!("provider '{provider}'"),
+            None => "the selected provider".to_owned(),
+        };
+        return Some(format!(
+            "unscoped legacy association is incompatible with {provider}: legacy numeric leases are not supported"
+        ));
+    }
+    let recorded = format!(
+        "provider '{}' project '{}' external id {}",
+        association.provider, association.project, association.external_id
+    );
+    if association.provider.is_empty() || association.project.is_empty() {
+        return Some(format!(
+            "incompatible scoped legacy association ({recorded}) for issue {}: the recorded provider/project scope is incomplete",
+            association.issue
+        ));
+    }
+    if association.external_id == 0 || association.external_id != association.issue {
+        return Some(format!(
+            "incompatible scoped legacy association ({recorded}) for issue {}: the recorded external id does not match the issue number",
+            association.issue
+        ));
+    }
+    if let Err(error) = crate::worktree::WorktreeScope::new(
+        &association.provider,
+        &association.project,
+        association.external_id,
+    ) {
+        return Some(format!(
+            "incompatible scoped legacy association ({recorded}) for issue {}: {}",
+            association.issue, error.message
+        ));
+    }
+    let Some((provider, project)) = provider_scope else {
+        return Some(format!(
+            "incompatible scoped legacy association ({recorded}) for issue {}: the selected provider has no verified provider/project scope",
+            association.issue
+        ));
+    };
+    if association.provider != provider || association.project != project {
+        return Some(format!(
+            "incompatible scoped legacy association ({recorded}) for issue {}: does not match resolved provider scope '{provider}/{project}'",
+            association.issue
+        ));
+    }
+    None
 }
 
 fn report_entry(

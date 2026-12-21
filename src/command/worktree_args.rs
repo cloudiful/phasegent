@@ -82,6 +82,11 @@ pub enum WorktreeCommand {
         issue: Option<u64>,
         session: Option<String>,
     },
+    DetachLegacy {
+        apply: bool,
+        directory_id: Option<String>,
+        issues: Vec<u64>,
+    },
     Prune {
         repo: Option<String>,
         /// Accepted compatibility no-op: removal is the default now, so this
@@ -123,6 +128,7 @@ impl WorktreeCommand {
             Self::Acquire { .. }
             | Self::List { .. }
             | Self::Prune { .. }
+            | Self::DetachLegacy { .. }
             | Self::Status { .. }
             | Self::Handoff { .. }
             | Self::Probe { .. } => None,
