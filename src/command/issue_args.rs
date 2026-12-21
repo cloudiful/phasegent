@@ -85,6 +85,7 @@ pub enum IssueCommand {
     Sync {
         all: bool,
         no_clean: bool,
+        verbose: bool,
     },
     /// Local branch context operations (no provider access). `bind`
     /// records durable provider/project-scoped branch links in the local

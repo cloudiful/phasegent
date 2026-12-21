@@ -20,6 +20,7 @@
 //! afford. See [`ListRequest::directory`] for how "no filter" is
 //! requested.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use super::api::{ApiError, ListRequest, LocatedSession, OpenCodeApi, SessionPage};
@@ -112,8 +113,9 @@ pub(crate) fn foreign_occupancy_reason(
             ));
         }
     };
+    let mut validated_ancestors: BTreeMap<String, (bool, usize)> = BTreeMap::new();
     for occupant in occupants {
-        match belongs_to_own_family(api, &occupant, own_sessions) {
+        match belongs_to_own_family(api, &occupant, own_sessions, &mut validated_ancestors) {
             Ok(true) => {}
             Ok(false) => {
                 return Some(format!(
@@ -140,7 +142,7 @@ pub(crate) fn foreign_occupancy_reason(
                 ));
             }
             Ok(located) if same_directory(Path::new(&located.directory), directory) => {
-                match belongs_to_own_family(api, &located, own_sessions) {
+                match belongs_to_own_family(api, &located, own_sessions, &mut validated_ancestors) {
                     Ok(true) => {}
                     Ok(false) => {
                         return Some(format!(
@@ -168,17 +170,25 @@ fn belongs_to_own_family(
     api: &dyn OpenCodeApi,
     occupant: &LocatedSession,
     own_sessions: &[String],
+    validated: &mut BTreeMap<String, (bool, usize)>,
 ) -> Result<bool, String> {
     if own_sessions.iter().any(|own| own == &occupant.id) {
         return Ok(true);
     }
     let mut current = occupant.parent_id.clone();
     let mut visited: Vec<String> = vec![occupant.id.clone()];
-    for _ in 0..64 {
+    let mut path: Vec<String> = Vec::new();
+    for step in 0..64 {
         let Some(parent) = current else {
+            for (index, ancestor) in path.iter().enumerate() {
+                validated.insert(ancestor.clone(), (false, step - index + 1));
+            }
             return Ok(false);
         };
         if own_sessions.iter().any(|own| own == &parent) {
+            for (index, ancestor) in path.iter().enumerate() {
+                validated.insert(ancestor.clone(), (true, step - index + 1));
+            }
             return Ok(true);
         }
         if visited.iter().any(|known| known == &parent) {
@@ -187,7 +197,20 @@ fn belongs_to_own_family(
                 crate::lifecycle::bounded(&occupant.id)
             ));
         }
+        if let Some(&(related, cost)) = validated.get(&parent) {
+            if step + cost > 64 {
+                return Err(format!(
+                    "the parent lineage of OpenCode session '{}' is too long to prove",
+                    crate::lifecycle::bounded(&occupant.id)
+                ));
+            }
+            for (index, ancestor) in path.iter().enumerate() {
+                validated.insert(ancestor.clone(), (related, step - index + cost));
+            }
+            return Ok(related);
+        }
         visited.push(parent.clone());
+        path.push(parent.clone());
         match api.session(&parent) {
             Ok(located) if located.id != parent => {
                 return Err(format!(
@@ -196,7 +219,12 @@ fn belongs_to_own_family(
                 ));
             }
             Ok(located) => current = located.parent_id,
-            Err(error) if error.is_session_not_found() => return Ok(false),
+            Err(error) if error.is_session_not_found() => {
+                for (index, ancestor) in path.iter().enumerate() {
+                    validated.insert(ancestor.clone(), (false, step - index + 1));
+                }
+                return Ok(false);
+            }
             Err(error) => {
                 return Err(format!(
                     "the parent lineage of OpenCode session '{}' could not be resolved: {}",

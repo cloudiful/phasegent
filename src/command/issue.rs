@@ -149,10 +149,17 @@ pub(crate) fn parse_issue(args: &[String]) -> Result<Command, String> {
 /// report. The role gate and the provider resolution happen at
 /// execution time.
 fn parse_issue_sync(args: &[String]) -> Result<Command, String> {
-    validate_options(args, 0, &[], &["--all", "--no-clean"], "issue sync")?;
+    validate_options(
+        args,
+        0,
+        &[],
+        &["--all", "--no-clean", "--verbose"],
+        "issue sync",
+    )?;
     Ok(Command::Issue(IssueCommand::Sync {
         all: has_flag(args, "--all"),
         no_clean: has_flag(args, "--no-clean"),
+        verbose: has_flag(args, "--verbose"),
     }))
 }
 
