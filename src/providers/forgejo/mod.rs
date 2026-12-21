@@ -64,6 +64,37 @@ impl ForgejoProvider {
         self.repository_with_budget(ScanBudget::default())
     }
 
+    pub(crate) fn verify_repository_id(&self, expected: u64) -> Result<(), PhasegentError> {
+        if expected == 0 {
+            return Err(PhasegentError::config(
+                "worktree relocate --forgejo-repo-id must be a positive repository ID",
+            ));
+        }
+        let repo = self.repository()?;
+        if repo.id != expected {
+            return Err(PhasegentError::config(format!(
+                "{} repository ID does not match worktree relocate --forgejo-repo-id",
+                self.config.host.name()
+            )));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn verify_repository_redirect(&self) -> Result<(), PhasegentError> {
+        let request = self.http.request(Method::GET, &[])?;
+        match self
+            .http
+            .get_page::<Repository>(request, "repository get", ScanBudget::default())
+        {
+            Err(PhasegentError::Http { status, .. }) if status == 301 || status == 308 => Ok(()),
+            Err(error) => Err(error),
+            Ok(_) => Err(PhasegentError::config(format!(
+                "{} old repository get did not return a redirect",
+                self.config.host.name()
+            ))),
+        }
+    }
+
     fn repository_with_budget(&self, budget: ScanBudget) -> Result<Repository, PhasegentError> {
         if let Some(repo) = self.repository.borrow().as_ref() {
             return Ok(repo.clone());

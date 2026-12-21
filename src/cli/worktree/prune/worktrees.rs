@@ -170,17 +170,20 @@ fn scan_with_paths(
     source: &dyn IssueStateSource,
     snapshot: &std::cell::OnceCell<Result<active_guard::RunningSnapshot, String>>,
     absent_only: bool,
+    attestations: &super::LegacyAttestations,
 ) -> Vec<DirectoryCandidate> {
     let mut candidates: Vec<DirectoryCandidate> = scope
         .records
         .iter()
         .filter_map(|record| {
             let path = Path::new(&record.worktree_path);
+            let attested = attestations.contains_key(&record.directory_id);
             // The main checkout is excluded only after the absence probe: a
             // proven absent main registration is a stale row that may be
             // reclaimed, while a main checkout that exists — or whose state
             // cannot be proven — is never a candidate.
             match path_absent(path) {
+                Ok(true) if attested => Some(attested_missing_candidate(record)),
                 Ok(true) => Some(classify_absent_only(record)),
                 Ok(false) => {
                     if same_path(path, scope.repo_path) {
@@ -188,7 +191,15 @@ fn scan_with_paths(
                     } else if absent_only {
                         Some(unavailable_repository_candidate(record))
                     } else {
-                        Some(classify(runner, api, scope, source, record, snapshot))
+                        Some(classify(
+                            runner,
+                            api,
+                            scope,
+                            source,
+                            record,
+                            snapshot,
+                            attestations,
+                        ))
                     }
                 }
                 Err(reason) => {
@@ -221,6 +232,15 @@ fn unavailable_repository_candidate(record: &DirectoryRecord) -> DirectoryCandid
     candidate.reason_code = Some("repository_unavailable");
     candidate.disposition = PruneDisposition::SkippedProtected(
         "repository checkout is unavailable; existing directory retained".to_owned(),
+    );
+    candidate
+}
+
+fn attested_missing_candidate(record: &DirectoryRecord) -> DirectoryCandidate {
+    let mut candidate = classify_absent_only(record);
+    candidate.reason_code = Some("legacy_attestation_missing");
+    candidate.disposition = PruneDisposition::SkippedProtected(
+        "a missing directory cannot satisfy a legacy retirement attestation; an existing verified linked clean directory is required".to_owned(),
     );
     candidate
 }
@@ -319,6 +339,7 @@ fn classify(
     source: &dyn IssueStateSource,
     record: &DirectoryRecord,
     snapshot: &std::cell::OnceCell<Result<active_guard::RunningSnapshot, String>>,
+    attestations: &super::LegacyAttestations,
 ) -> DirectoryCandidate {
     let mut candidate = match classify_local(runner, scope, record) {
         LocalClassification::Kept(candidate) => return candidate,
@@ -338,7 +359,15 @@ fn classify(
         candidate.disposition = PruneDisposition::SkippedProtected(reason);
         return candidate;
     }
-    apply_closure(&mut candidate, scope, source, record);
+    apply_closure(
+        &mut candidate,
+        scope,
+        source,
+        record,
+        attestations
+            .get(&record.directory_id)
+            .map(std::vec::Vec::as_slice),
+    );
     candidate
 }
 
@@ -354,12 +383,21 @@ fn classify_local_closure(
     scope: &PruneScope<'_>,
     source: &dyn IssueStateSource,
     record: &DirectoryRecord,
+    attestations: &super::LegacyAttestations,
 ) -> DirectoryCandidate {
     let mut candidate = match classify_local(runner, scope, record) {
         LocalClassification::Kept(candidate) => return candidate,
         LocalClassification::Eligible(candidate) => candidate,
     };
-    apply_closure(&mut candidate, scope, source, record);
+    apply_closure(
+        &mut candidate,
+        scope,
+        source,
+        record,
+        attestations
+            .get(&record.directory_id)
+            .map(std::vec::Vec::as_slice),
+    );
     candidate
 }
 
@@ -369,8 +407,9 @@ fn apply_closure(
     scope: &PruneScope<'_>,
     source: &dyn IssueStateSource,
     record: &DirectoryRecord,
+    retirement: Option<&[u64]>,
 ) {
-    match closure_of(source, scope, record) {
+    match closure_of(source, scope, record, retirement) {
         IssueClosure::Closed => candidate.disposition = PruneDisposition::Removable,
         IssueClosure::Keep(_) => unreachable!("closure lookup failures are normalized"),
         IssueClosure::LookupFailure(category) => {
@@ -419,7 +458,11 @@ fn closure_of(
     source: &dyn IssueStateSource,
     scope: &PruneScope<'_>,
     record: &DirectoryRecord,
+    retirement: Option<&[u64]>,
 ) -> IssueClosure {
+    if let Some(expected) = retirement {
+        return retirement_closure(record, expected);
+    }
     if record.issue_numbers().is_empty() {
         return IssueClosure::Unattributed(
             "the directory has no associated issue to prove closed; inspect worktree probe and branch history before establishing ownership".to_owned(),
@@ -476,6 +519,44 @@ fn closure_of(
         if !verdict.is_closed() {
             return verdict.safe_lookup_failure();
         }
+    }
+    IssueClosure::Closed
+}
+
+pub(super) fn retirement_closure(record: &DirectoryRecord, expected: &[u64]) -> IssueClosure {
+    if !record.tasks.is_empty() {
+        return IssueClosure::Unattributed(
+            "the directory has durable task associations; a bare legacy retirement attestation cannot override them"
+                .to_owned(),
+        );
+    }
+    if record.legacy_issues.is_empty() {
+        return IssueClosure::Unattributed(
+            "the directory has no bare legacy associations to retire".to_owned(),
+        );
+    }
+    if record.legacy_issues.iter().any(|issue| {
+        !issue.provider.is_empty() || !issue.project.is_empty() || issue.external_id != 0
+    }) {
+        return IssueClosure::Unattributed(
+            "the directory has scoped legacy associations; a bare legacy retirement attestation cannot override them"
+                .to_owned(),
+        );
+    }
+    let mut actual: Vec<u64> = record
+        .legacy_issues
+        .iter()
+        .map(|issue| issue.issue)
+        .collect();
+    actual.sort_unstable();
+    actual.dedup();
+    let mut expected = expected.to_vec();
+    expected.sort_unstable();
+    if expected.is_empty() || actual != expected {
+        return IssueClosure::Unattributed(
+            "the directory's bare legacy issue set does not match the retirement attestation"
+                .to_owned(),
+        );
     }
     IssueClosure::Closed
 }
@@ -546,6 +627,7 @@ pub(super) fn prune_pass_with_snapshot(
     snapshot: &std::cell::OnceCell<Result<active_guard::RunningSnapshot, String>>,
     absent_only: bool,
 ) -> PruneSummary {
+    let attestations = super::LegacyAttestations::new();
     prune_pass_with_snapshot_timed(
         storage,
         runner,
@@ -559,6 +641,7 @@ pub(super) fn prune_pass_with_snapshot(
         snapshot,
         absent_only,
         &TimingStats::new(),
+        &attestations,
     )
 }
 
@@ -577,6 +660,7 @@ pub(super) fn prune_pass_with_snapshot_timed(
     snapshot: &std::cell::OnceCell<Result<active_guard::RunningSnapshot, String>>,
     absent_only: bool,
     timing: &TimingStats,
+    attestations: &super::LegacyAttestations,
 ) -> PruneSummary {
     // One per-repository operation lock covers the whole removal pass: fresh
     // checks, Git mutation, and the short registry transactions share it.
@@ -616,7 +700,15 @@ pub(super) fn prune_pass_with_snapshot_timed(
         }
     };
     let candidates = timing.measure_stage(timing::SCAN, || {
-        scan_with_paths(runner, scan_api, scope, source, snapshot, absent_only)
+        scan_with_paths(
+            runner,
+            scan_api,
+            scope,
+            source,
+            snapshot,
+            absent_only,
+            attestations,
+        )
     });
     let total = candidates.len();
     let mut actions: Vec<PruneAction> = Vec::with_capacity(total);
@@ -639,6 +731,7 @@ pub(super) fn prune_pass_with_snapshot_timed(
             stages,
             index + 1,
             timing,
+            attestations,
         );
         timing.candidate_result(diag_outcome(&action.result), action.reason_code);
         timing.clear_candidate();
@@ -678,6 +771,7 @@ fn apply_candidate(
     stages: &dyn Fn(PruneStage),
     candidate_index: usize,
     timing: &TimingStats,
+    attestations: &super::LegacyAttestations,
 ) -> PruneAction {
     let mut action = PruneAction {
         worktree_path: candidate.worktree_path.clone(),
@@ -785,7 +879,7 @@ fn apply_candidate(
                 }
             } else {
                 match timing.measure_stage(timing::VERIFICATION, || {
-                    recheck(storage, runner, api, scope, source, candidate)
+                    recheck(storage, runner, api, scope, source, candidate, attestations)
                 }) {
                     Err(rejection) => {
                         action.result = "skipped_protected".to_owned();
@@ -832,7 +926,13 @@ fn apply_candidate(
                                         let pre_clearance =
                                             timing.measure_stage(timing::VERIFICATION, || {
                                                 post_move_recheck(
-                                                    storage, runner, api, scope, source, candidate,
+                                                    storage,
+                                                    runner,
+                                                    api,
+                                                    scope,
+                                                    source,
+                                                    candidate,
+                                                    attestations,
                                                 )
                                             });
                                         match pre_clearance {
@@ -878,8 +978,13 @@ fn apply_candidate(
                                                             timing::VERIFICATION,
                                                             || {
                                                                 post_move_recheck(
-                                                                    storage, runner, api, scope,
-                                                                    source, candidate,
+                                                                    storage,
+                                                                    runner,
+                                                                    api,
+                                                                    scope,
+                                                                    source,
+                                                                    candidate,
+                                                                    attestations,
                                                                 )
                                                             },
                                                         );
@@ -954,8 +1059,13 @@ fn apply_candidate(
                                                     timing::VERIFICATION,
                                                     || {
                                                         post_move_recheck(
-                                                            storage, runner, api, scope, source,
+                                                            storage,
+                                                            runner,
+                                                            api,
+                                                            scope,
+                                                            source,
                                                             candidate,
+                                                            attestations,
                                                         )
                                                     },
                                                 );
@@ -1052,6 +1162,7 @@ fn recheck(
     scope: &PruneScope<'_>,
     source: &dyn IssueStateSource,
     candidate: &DirectoryCandidate,
+    attestations: &super::LegacyAttestations,
 ) -> Result<(Vec<String>, Option<crate::worktree::cache::CacheInventory>), Rejection> {
     let fresh = registry::load_records(storage, Some(scope.identity)).map_err(|error| {
         Rejection::new(
@@ -1091,6 +1202,7 @@ fn recheck(
         source,
         fresh_record,
         &std::cell::OnceCell::new(),
+        attestations,
     );
     if let PruneDisposition::Removable = classified.disposition {
         Ok((associated_sessions(&classified), classified.cache))
@@ -1129,6 +1241,7 @@ fn post_move_recheck(
     scope: &PruneScope<'_>,
     source: &dyn IssueStateSource,
     candidate: &DirectoryCandidate,
+    attestations: &super::LegacyAttestations,
 ) -> Result<Option<crate::worktree::cache::CacheInventory>, Rejection> {
     let fresh = registry::load_records(storage, Some(scope.identity)).map_err(|error| {
         Rejection::new(
@@ -1155,7 +1268,8 @@ fn post_move_recheck(
             )
         })?;
     source.invalidate(scope.repo_path, &fresh_record.issue_numbers());
-    let classified = classify_local_closure(runner, &fresh_scope, source, fresh_record);
+    let classified =
+        classify_local_closure(runner, &fresh_scope, source, fresh_record, attestations);
     match &classified.disposition {
         PruneDisposition::Removable => {}
         _ => return Err(classification_rejection(&classified)),

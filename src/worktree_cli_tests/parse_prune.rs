@@ -14,6 +14,7 @@ fn parse_prune_defaults_to_removal_and_text_output() {
             format,
             verbose,
             no_sync,
+            selection,
         }) => {
             assert_eq!(repo, None);
             assert!(!remove);
@@ -21,6 +22,7 @@ fn parse_prune_defaults_to_removal_and_text_output() {
             assert_eq!(format, "text", "default output is concise text");
             assert!(!verbose, "the concise summary is the default");
             assert!(!no_sync);
+            assert_eq!(selection, crate::command::PruneSelection::All);
         }
         other => panic!("unexpected command {other:?}"),
     }

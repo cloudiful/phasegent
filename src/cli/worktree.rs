@@ -35,6 +35,7 @@ pub(crate) mod pi;
 mod probe;
 mod prune;
 pub(crate) mod query;
+mod relocate;
 
 // The focused tests drive these types and functions directly instead of a
 // full CLI round-trip.
@@ -136,6 +137,7 @@ pub(crate) fn execute_worktree_scoped(
             WorktreeCommand::Probe { .. } => "worktree probe",
             WorktreeCommand::Prune { .. } => "worktree prune",
             WorktreeCommand::DetachLegacy { .. } => "worktree detach-legacy",
+            WorktreeCommand::Relocate { .. } => "worktree relocate",
         };
         return super::managed_denial(operation);
     }
@@ -260,12 +262,39 @@ pub(crate) fn execute_worktree_scoped(
             directory_id,
             issues,
         } => detach_legacy::execute_detach_legacy(apply, directory_id.as_deref(), &issues),
+        WorktreeCommand::Relocate {
+            from,
+            forgejo_from,
+            forgejo_repo_id,
+            apply,
+            directory_ids,
+        } => {
+            if let Some(from) = from {
+                relocate::execute_relocate(apply, &from, &directory_ids)
+            } else if let (Some(old_raw), Some(repo_id)) =
+                (forgejo_from.as_deref(), forgejo_repo_id)
+            {
+                relocate::execute_forgejo_relocate(
+                    credential,
+                    context,
+                    apply,
+                    old_raw,
+                    repo_id,
+                    &directory_ids,
+                )
+            } else {
+                crate::cli::usage_error(
+                    "worktree relocate requires --from or --forgejo-from with --forgejo-repo-id",
+                )
+            }
+        }
         WorktreeCommand::Prune {
             repo,
             // Accepted compatibility no-op: removal is the default now, driven
             // by `dry_run`.
             remove: _,
             dry_run,
+            selection,
             format,
             verbose,
             no_sync: _,
@@ -274,6 +303,7 @@ pub(crate) fn execute_worktree_scoped(
             dry_run,
             &format,
             verbose,
+            &selection,
             credential,
             context,
         ),
@@ -298,6 +328,7 @@ fn worktree_operation(command: &WorktreeCommand) -> Option<&'static str> {
         WorktreeCommand::Probe { .. } => "worktree probe",
         WorktreeCommand::Prune { .. } => "worktree prune",
         WorktreeCommand::DetachLegacy { .. } => "worktree detach-legacy",
+        WorktreeCommand::Relocate { .. } => "worktree relocate",
     })
 }
 
@@ -305,7 +336,7 @@ fn worktree_operation(command: &WorktreeCommand) -> Option<&'static str> {
 fn worktree_authorized(caller: CallerContext, operation: &str) -> bool {
     match operation {
         "worktree handoff" => caller == CallerContext::Operator,
-        "worktree acquire" | "worktree prune" | "worktree detach-legacy" => {
+        "worktree acquire" | "worktree prune" | "worktree detach-legacy" | "worktree relocate" => {
             caller.is_orchestrator_authorized()
         }
         _ => caller.is_worktree_read_authorized(),

@@ -164,6 +164,7 @@ pub(crate) fn help_topic(
                     "probe",
                     "prune",
                     "detach-legacy",
+                    "relocate",
                 ]
                 .contains(&value) =>
             {

@@ -18,9 +18,9 @@
 
 use super::parse_helpers::{
     has_flag, optional_nonempty_option, optional_option, page_request, required_nonempty_option,
-    validate_options,
+    split_inline, validate_options,
 };
-use super::{Command, HelpTopic, WorktreeCommand};
+use super::{Command, HelpTopic, PruneSelection, RetireLegacySelection, WorktreeCommand};
 
 pub(crate) fn parse_worktree(args: &[String]) -> Result<Command, String> {
     let name = args.first().map(String::as_str);
@@ -44,6 +44,7 @@ pub(crate) fn parse_worktree(args: &[String]) -> Result<Command, String> {
         "probe" => parse_probe(args),
         "prune" => parse_prune(args),
         "detach-legacy" => parse_detach_legacy(args),
+        "relocate" => parse_relocate(args),
         value => Err(format!("unknown worktree command '{value}'")),
     }
 }
@@ -277,11 +278,115 @@ fn parse_detach_legacy(args: &[String]) -> Result<Command, String> {
     }))
 }
 
+fn parse_relocate(args: &[String]) -> Result<Command, String> {
+    validate_options(
+        args,
+        0,
+        &[
+            "--from",
+            "--directory-id",
+            "--forgejo-from",
+            "--forgejo-repo-id",
+        ],
+        &["--apply"],
+        "worktree relocate",
+    )?;
+    let from_values = repeated_option_values(args, "--from");
+    let forgejo_from_values = repeated_option_values(args, "--forgejo-from");
+    let repo_id_values = repeated_option_values(args, "--forgejo-repo-id");
+    let has_forgejo = !forgejo_from_values.is_empty() || !repo_id_values.is_empty();
+    if !from_values.is_empty() && has_forgejo {
+        return Err(
+            "worktree relocate --from and --forgejo-from/--forgejo-repo-id are mutually exclusive"
+                .to_owned(),
+        );
+    }
+    let (from, forgejo_from, forgejo_repo_id) = if !from_values.is_empty() {
+        if from_values.len() != 1 {
+            return Err("worktree relocate requires exactly one --from".to_owned());
+        }
+        let from = from_values[0].clone();
+        if from.trim().is_empty() {
+            return Err("worktree relocate --from must not be empty".to_owned());
+        }
+        (Some(from), None, None)
+    } else if has_forgejo {
+        if forgejo_from_values.len() != 1 {
+            return Err("worktree relocate requires exactly one --forgejo-from".to_owned());
+        }
+        if repo_id_values.len() != 1 {
+            return Err("worktree relocate requires exactly one --forgejo-repo-id".to_owned());
+        }
+        let forgejo_from = forgejo_from_values[0].clone();
+        if forgejo_from.trim().is_empty()
+            || crate::providers::forgejo::validate_repository(&forgejo_from).is_err()
+        {
+            return Err(
+                "worktree relocate --forgejo-from must be OWNER/OLD using letters, digits, '-', '_', or '.'"
+                    .to_owned(),
+            );
+        }
+        let raw_id = &repo_id_values[0];
+        if raw_id.is_empty()
+            || raw_id.starts_with('0')
+            || !raw_id.bytes().all(|byte| byte.is_ascii_digit())
+        {
+            return Err(
+                "worktree relocate --forgejo-repo-id must be a positive integer ID".to_owned(),
+            );
+        }
+        let repo_id: u64 = raw_id.parse().map_err(|_| {
+            "worktree relocate --forgejo-repo-id must be a positive integer ID".to_owned()
+        })?;
+        if repo_id == 0 {
+            return Err(
+                "worktree relocate --forgejo-repo-id must be a positive integer ID".to_owned(),
+            );
+        }
+        (None, Some(forgejo_from), Some(repo_id))
+    } else {
+        return Err(
+            "worktree relocate requires --from or --forgejo-from with --forgejo-repo-id".to_owned(),
+        );
+    };
+    let raw_ids = repeated_option_values(args, "--directory-id");
+    let apply = has_flag(args, "--apply");
+    if !apply && !raw_ids.is_empty() {
+        return Err("worktree relocate --directory-id requires --apply".to_owned());
+    }
+    if apply && raw_ids.is_empty() {
+        return Err("worktree relocate --apply requires at least one --directory-id".to_owned());
+    }
+    let mut directory_ids = Vec::with_capacity(raw_ids.len());
+    for raw in raw_ids {
+        let id = raw.trim();
+        if id.is_empty() {
+            return Err("worktree relocate --directory-id must not be empty".to_owned());
+        }
+        if id.chars().any(char::is_whitespace) {
+            return Err("worktree relocate --directory-id must not contain whitespace".to_owned());
+        }
+        if directory_ids.iter().any(|known| known == id) {
+            return Err(format!(
+                "worktree relocate --directory-id must contain unique IDs; duplicate '{id}'"
+            ));
+        }
+        directory_ids.push(id.to_owned());
+    }
+    Ok(Command::Worktree(WorktreeCommand::Relocate {
+        from,
+        forgejo_from,
+        forgejo_repo_id,
+        apply,
+        directory_ids,
+    }))
+}
+
 fn parse_prune(args: &[String]) -> Result<Command, String> {
     validate_options(
         args,
         0,
-        &["--repo", "--format"],
+        &["--repo", "--format", "--directory-id", "--retire-legacy"],
         &[
             "--remove",
             "--no-sync",
@@ -295,6 +400,54 @@ fn parse_prune(args: &[String]) -> Result<Command, String> {
     let repo = optional_option(args, "--repo")
         .map(|value| value.trim().to_owned())
         .filter(|value| !value.is_empty());
+    let directory_ids = repeated_option_values(args, "--directory-id");
+    let retire_raw = repeated_option_values(args, "--retire-legacy");
+    if repo.is_none() && (!directory_ids.is_empty() || !retire_raw.is_empty()) {
+        return Err(
+            "worktree prune --directory-id and --retire-legacy require an explicit --repo"
+                .to_owned(),
+        );
+    }
+    if !directory_ids.is_empty() && !retire_raw.is_empty() {
+        return Err("worktree prune --directory-id and --retire-legacy cannot be mixed".to_owned());
+    }
+    let selection = if !directory_ids.is_empty() {
+        let mut ids: Vec<String> = Vec::with_capacity(directory_ids.len());
+        for raw in directory_ids {
+            let id = raw.trim();
+            if id.is_empty() {
+                return Err("worktree prune --directory-id must not be empty".to_owned());
+            }
+            if id.chars().any(char::is_whitespace) {
+                return Err("worktree prune --directory-id must not contain whitespace".to_owned());
+            }
+            if ids.iter().any(|known| known == id) {
+                return Err(format!(
+                    "worktree prune --directory-id must contain unique IDs; duplicate '{id}'"
+                ));
+            }
+            ids.push(id.to_owned());
+        }
+        PruneSelection::Directories(ids)
+    } else if !retire_raw.is_empty() {
+        let mut entries: Vec<RetireLegacySelection> = Vec::with_capacity(retire_raw.len());
+        for raw in retire_raw {
+            let entry = parse_retire_legacy(&raw)?;
+            if entries
+                .iter()
+                .any(|known| known.directory_id == entry.directory_id)
+            {
+                return Err(format!(
+                    "worktree prune --retire-legacy must contain unique directory IDs; duplicate '{}'",
+                    entry.directory_id
+                ));
+            }
+            entries.push(entry);
+        }
+        PruneSelection::RetireLegacy(entries)
+    } else {
+        PruneSelection::All
+    };
     // Accepted compatibility no-op: removal is the default now, so `--remove`
     // is recorded but never changes the outcome. `--dryrun`/`--dry-run` is the
     // explicit preview and wins when the two are combined.
@@ -324,10 +477,75 @@ fn parse_prune(args: &[String]) -> Result<Command, String> {
         repo,
         remove,
         dry_run,
+        selection,
         format,
         verbose: has_flag(args, "--verbose"),
         no_sync: has_flag(args, "--no-sync"),
     }))
+}
+
+fn repeated_option_values(args: &[String], option: &str) -> Vec<String> {
+    let mut values = Vec::new();
+    for (index, argument) in args.iter().enumerate() {
+        if let Some(value) = split_inline(argument, option) {
+            values.push(value);
+        } else if argument == option
+            && let Some(value) = args.get(index + 1)
+        {
+            values.push(value.clone());
+        }
+    }
+    values
+}
+
+fn parse_retire_legacy(raw: &str) -> Result<RetireLegacySelection, String> {
+    let (id, issues_raw) = raw.split_once(':').ok_or_else(|| {
+        "worktree prune --retire-legacy requires ID:comma-separated-positive-numbers".to_owned()
+    })?;
+    let directory_id = id.trim();
+    if directory_id.is_empty() {
+        return Err("worktree prune --retire-legacy requires a non-empty directory ID".to_owned());
+    }
+    if directory_id.chars().any(char::is_whitespace) {
+        return Err(
+            "worktree prune --retire-legacy directory ID must not contain whitespace".to_owned(),
+        );
+    }
+    if issues_raw.trim().is_empty() {
+        return Err(
+            "worktree prune --retire-legacy requires a non-empty issue list after ':'".to_owned(),
+        );
+    }
+    let mut issues = Vec::new();
+    for item in issues_raw.split(',') {
+        let text = item.trim();
+        if text.is_empty() {
+            return Err(
+                "worktree prune --retire-legacy issues must be comma-separated positive integers"
+                    .to_owned(),
+            );
+        }
+        let issue: u64 = text.parse().map_err(|_| {
+            "worktree prune --retire-legacy issues must be comma-separated positive integers"
+                .to_owned()
+        })?;
+        if issue == 0 || issue > i64::MAX as u64 {
+            return Err(
+                "worktree prune --retire-legacy issues must be positive integers within range"
+                    .to_owned(),
+            );
+        }
+        if issues.contains(&issue) {
+            return Err(format!(
+                "worktree prune --retire-legacy issues must be unique; duplicate {issue}"
+            ));
+        }
+        issues.push(issue);
+    }
+    Ok(RetireLegacySelection {
+        directory_id: directory_id.to_owned(),
+        issues,
+    })
 }
 
 /// Validate an explicit session id at parse time so blanks and overlong
@@ -342,7 +560,7 @@ pub(crate) fn validate_session_id(raw: &str, operation: &str) -> Result<String, 
 
 #[cfg(test)]
 mod tests {
-    use super::super::{Command, WorktreeCommand};
+    use super::super::{Command, PruneSelection, WorktreeCommand};
     use crate::command;
 
     fn strings<const N: usize>(values: [&str; N]) -> Vec<String> {
@@ -618,6 +836,7 @@ mod tests {
                 repo: Some("/tmp/repo".to_owned()),
                 remove: true,
                 dry_run: false,
+                selection: PruneSelection::All,
                 format: "text".to_owned(),
                 verbose: false,
                 no_sync: false,

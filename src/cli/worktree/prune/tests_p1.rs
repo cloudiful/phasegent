@@ -123,7 +123,7 @@ fn the_first_keeping_task_stops_the_later_task_reads() {
     let source = CountingSource::new(&[2, 3]);
     let target = target();
     let scope = scope(&target);
-    let verdict = closure_of(&source, &scope, &record(&[1, 2, 3], &[]));
+    let verdict = closure_of(&source, &scope, &record(&[1, 2, 3], &[]), None);
     assert_eq!(
         verdict,
         IssueClosure::Open("issue 1 is not closed".to_owned())
@@ -140,7 +140,7 @@ fn every_association_is_read_when_all_of_them_are_closed() {
     let source = CountingSource::new(&[1, 2, 3, 4]);
     let target = target();
     let scope = scope(&target);
-    let verdict = closure_of(&source, &scope, &record(&[1, 2, 3], &[4]));
+    let verdict = closure_of(&source, &scope, &record(&[1, 2, 3], &[4]), None);
     assert_eq!(verdict, IssueClosure::Closed);
     assert_eq!(
         source.reads(),
@@ -154,7 +154,7 @@ fn a_keeping_legacy_issue_stops_the_later_legacy_reads() {
     let source = CountingSource::new(&[1]);
     let target = target();
     let scope = scope(&target);
-    let verdict = closure_of(&source, &scope, &record(&[1], &[2, 3]));
+    let verdict = closure_of(&source, &scope, &record(&[1], &[2, 3]), None);
     assert_eq!(
         verdict,
         IssueClosure::Open("issue 2 is not closed".to_owned())
@@ -173,7 +173,7 @@ fn an_incomplete_task_identity_keeps_without_reading_the_provider() {
     let scope = scope(&target);
     let mut incomplete = record(&[1, 2], &[]);
     incomplete.tasks[0].instance = None;
-    let verdict = closure_of(&source, &scope, &incomplete);
+    let verdict = closure_of(&source, &scope, &incomplete, None);
     assert!(
         matches!(verdict, IssueClosure::Unattributed(_)),
         "got: {verdict:?}"

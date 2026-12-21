@@ -16,6 +16,7 @@ fn prune_command() -> WorktreeCommand {
         repo: None,
         remove: false,
         dry_run: true,
+        selection: crate::command::PruneSelection::All,
         format: "json".to_owned(),
         verbose: false,
         no_sync: true,

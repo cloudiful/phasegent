@@ -439,6 +439,7 @@ pub fn view_for(command: &Command) -> HumanView {
         | Command::Notify(_)
         | Command::Worktree(WorktreeCommand::Handoff { .. })
         | Command::Worktree(WorktreeCommand::DetachLegacy { .. })
+        | Command::Worktree(WorktreeCommand::Relocate { .. })
         | Command::Logs(_) => HumanView::Generic,
     }
 }
@@ -483,6 +484,7 @@ pub fn label_for(command: &Command) -> &'static str {
         Command::Worktree(WorktreeCommand::Probe { .. }) => "worktree probe",
         Command::Worktree(WorktreeCommand::Prune { .. }) => "worktree prune",
         Command::Worktree(WorktreeCommand::DetachLegacy { .. }) => "worktree detach-legacy",
+        Command::Worktree(WorktreeCommand::Relocate { .. }) => "worktree relocate",
         Command::Help(_) => "help",
         Command::Version => "version",
         Command::AuthSetup { .. } => "admin auth setup",
