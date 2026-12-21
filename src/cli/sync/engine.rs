@@ -52,6 +52,22 @@ pub(crate) struct SyncProviderScope<'a> {
     pub legacy_numeric_leases: bool,
     pub role: crate::policy::Role,
     pub context: &'a crate::cli::provider_context::ProviderContext,
+    pub legacy_resolver: Option<&'a dyn LegacyProviderResolver>,
+}
+
+pub(crate) struct LegacyScope {
+    pub dispatcher: crate::providers::ProviderDispatcher,
+    pub scope: Option<(String, String)>,
+    pub legacy_numeric_leases: bool,
+}
+
+pub(crate) trait LegacyProviderResolver {
+    fn resolve_for_repo(
+        &self,
+        repo_path: &std::path::Path,
+        recorded_provider: &str,
+        recorded_project: &str,
+    ) -> Result<LegacyScope, PhasegentError>;
 }
 
 pub(crate) fn run_sync_resolved(
@@ -117,57 +133,231 @@ pub(super) fn run_sync_scopes(
     let mut report = SyncReport::new(mode, all);
     report.skipped_repos = skipped;
     let mut skipped_seen: BTreeSet<(String, u64, String, String, u64, String)> = BTreeSet::new();
+    let mut kept_unique: BTreeSet<(String, String)> = BTreeSet::new();
+    let mut removed_unique: BTreeSet<(String, String)> = BTreeSet::new();
     let api = production();
     for scope in scopes {
-        let surviving_main = std::cell::OnceCell::new();
         let inventory = candidate::DeferredInventory {
             api: &api,
             pending: std::cell::RefCell::new(Vec::new()),
         };
+        let verified_main: Option<std::path::PathBuf> = if scope.records.is_empty() {
+            None
+        } else {
+            match crate::lifecycle::cleanup::target::resolve_main_checkout(
+                runner,
+                &scope.repo_path,
+                &scope.repo_identity,
+            ) {
+                crate::lifecycle::cleanup::target::MoveTarget::Main(path) => Some(path),
+                crate::lifecycle::cleanup::target::MoveTarget::Unavailable(_) => None,
+            }
+        };
+        let non_main_records: Vec<&crate::worktree::DirectoryRecord> = scope
+            .records
+            .iter()
+            .filter(|record| {
+                let Some(main) = verified_main.as_deref() else {
+                    return true;
+                };
+                let canonical = record.canonical_path();
+                if crate::worktree::same_directory(canonical.as_path(), main) {
+                    return false;
+                }
+                let canonical_main = crate::worktree::canonical_or_self(main);
+                if canonical.starts_with(&canonical_main) {
+                    let guard =
+                        candidate::local_guard(runner, &scope.repo_identity, canonical.as_path());
+                    return !matches!(
+                        guard.protected_code,
+                        Some("main_checkout" | "main_subdirectory")
+                    );
+                }
+                true
+            })
+            .collect();
         let mut tasks: BTreeMap<i64, &crate::worktree::DirectoryTask> = BTreeMap::new();
-        for task in scope.records.iter().flat_map(|record| record.tasks.iter()) {
+        for task in non_main_records
+            .iter()
+            .flat_map(|record| record.tasks.iter())
+        {
             tasks.entry(task.task_id).or_insert(task);
         }
-        let mut legacy_issues = BTreeSet::new();
-        for association in scope
-            .records
+        let use_legacy_resolver = all && provider.legacy_resolver.is_some();
+        let mut resolved_scopes: Vec<LegacyScope> = Vec::new();
+        let mut resolution_cache: BTreeMap<(String, String), Result<usize, String>> =
+            BTreeMap::new();
+        let mut legacy_issue_scope: BTreeMap<u64, BTreeSet<Option<(String, String)>>> =
+            BTreeMap::new();
+        let mut legacy_issue_resolved: BTreeMap<u64, Option<usize>> = BTreeMap::new();
+        let mut passing_associations: Vec<(u64, String, String, u64)> = Vec::new();
+        for association in non_main_records
             .iter()
             .flat_map(|record| record.legacy_issues.iter())
         {
-            if let Some(reason) = legacy_association_skip_reason(
-                association,
-                provider.scope,
-                provider.legacy_numeric_leases,
-            ) {
-                let dedup_key = (
-                    scope.repo_identity.clone(),
+            let scoped = !association.provider.is_empty()
+                || !association.project.is_empty()
+                || association.external_id != 0;
+            let basic_reason = scoped.then(|| scoped_association_basic_reason(association));
+            let basic_reason = basic_reason.flatten();
+            if let Some(reason) = basic_reason {
+                record_skip(
+                    &mut report,
+                    &mut skipped_seen,
+                    &scope.repo_identity,
+                    reported_provider(association, provider.scope),
                     association.issue,
-                    association.provider.clone(),
-                    association.project.clone(),
+                    &association.project,
                     association.external_id,
-                    reason.clone(),
+                    reason,
                 );
-                if skipped_seen.insert(dedup_key) {
-                    let reported_provider = if association.provider.is_empty() {
+                continue;
+            }
+            if use_legacy_resolver {
+                let resolver = provider.legacy_resolver.expect("legacy resolver present");
+                let cache_key = (association.provider.clone(), association.project.clone());
+                let cached = resolution_cache.entry(cache_key).or_insert_with(|| {
+                    match resolver.resolve_for_repo(
+                        &scope.repo_path,
+                        &association.provider,
+                        &association.project,
+                    ) {
+                        Ok(resolved) => {
+                            resolved_scopes.push(resolved);
+                            Ok(resolved_scopes.len() - 1)
+                        }
+                        Err(error) => Err(provider_error_message(&error)),
+                    }
+                });
+                match cached {
+                    Err(message) => {
+                        let reason = crate::worktree::bounded(&format!(
+                            "could not resolve a provider scope for this repository checkout: {message}; legacy association was not used to authorize cleanup"
+                        ));
+                        record_skip(
+                            &mut report,
+                            &mut skipped_seen,
+                            &scope.repo_identity,
+                            reported_provider(association, provider.scope),
+                            association.issue,
+                            &association.project,
+                            association.external_id,
+                            reason,
+                        );
+                    }
+                    Ok(index) => {
+                        let resolved = &resolved_scopes[*index];
+                        let resolved_scope = resolved
+                            .scope
+                            .as_ref()
+                            .map(|(name, project)| (name.as_str(), project.as_str()));
+                        let skip_reason = legacy_association_skip_reason(
+                            association,
+                            resolved_scope,
+                            resolved.legacy_numeric_leases,
+                        );
+                        match skip_reason {
+                            Some(reason) => record_skip(
+                                &mut report,
+                                &mut skipped_seen,
+                                &scope.repo_identity,
+                                reported_provider(association, resolved_scope),
+                                association.issue,
+                                &association.project,
+                                association.external_id,
+                                reason,
+                            ),
+                            None => {
+                                legacy_issue_scope
+                                    .entry(association.issue)
+                                    .or_default()
+                                    .insert(resolved.scope.clone());
+                                legacy_issue_resolved
+                                    .entry(association.issue)
+                                    .or_insert(Some(*index));
+                                passing_associations.push((
+                                    association.issue,
+                                    association.provider.clone(),
+                                    association.project.clone(),
+                                    association.external_id,
+                                ));
+                            }
+                        }
+                    }
+                }
+            } else {
+                let skip_reason = legacy_association_skip_reason(
+                    association,
+                    provider.scope,
+                    provider.legacy_numeric_leases,
+                );
+                match skip_reason {
+                    Some(reason) => record_skip(
+                        &mut report,
+                        &mut skipped_seen,
+                        &scope.repo_identity,
+                        reported_provider(association, provider.scope),
+                        association.issue,
+                        &association.project,
+                        association.external_id,
+                        reason,
+                    ),
+                    None => {
+                        legacy_issue_scope
+                            .entry(association.issue)
+                            .or_default()
+                            .insert(
+                                provider
+                                    .scope
+                                    .map(|(name, project)| (name.to_owned(), project.to_owned())),
+                            );
+                        legacy_issue_resolved
+                            .entry(association.issue)
+                            .or_insert(None);
+                        passing_associations.push((
+                            association.issue,
+                            association.provider.clone(),
+                            association.project.clone(),
+                            association.external_id,
+                        ));
+                    }
+                }
+            }
+        }
+        let conflicted_issues: BTreeSet<u64> = legacy_issue_scope
+            .iter()
+            .filter(|(_, scopes)| scopes.len() > 1)
+            .map(|(issue, _)| *issue)
+            .collect();
+        for issue in &conflicted_issues {
+            legacy_issue_resolved.remove(issue);
+        }
+        for (issue, assoc_provider, assoc_project, external_id) in &passing_associations {
+            if conflicted_issues.contains(issue) {
+                let reason = crate::worktree::bounded(&format!(
+                    "conflicting recorded provider scopes for issue {issue}; legacy association was not used to authorize cleanup"
+                ));
+                record_skip(
+                    &mut report,
+                    &mut skipped_seen,
+                    &scope.repo_identity,
+                    if assoc_provider.is_empty() {
                         provider
                             .scope
-                            .map(|(provider, _)| provider)
+                            .map(|(name, _)| name)
                             .unwrap_or("unknown")
                             .to_owned()
                     } else {
-                        association.provider.clone()
-                    };
-                    report.skipped_associations.push(SyncSkippedAssociation {
-                        repo_identity: scope.repo_identity.clone(),
-                        provider: reported_provider,
-                        issue: association.issue,
-                        reason,
-                    });
-                }
-            } else {
-                legacy_issues.insert(association.issue);
+                        assoc_provider.clone()
+                    },
+                    *issue,
+                    assoc_project,
+                    *external_id,
+                    reason,
+                );
             }
         }
+        let legacy_issues: BTreeSet<u64> = legacy_issue_resolved.keys().copied().collect();
         let mut candidates: Vec<SyncCandidate<'_>> =
             tasks.values().copied().map(SyncCandidate::Task).collect();
         let task_issues: BTreeSet<u64> = tasks.values().map(|task| task.issue).collect();
@@ -202,7 +392,21 @@ pub(super) fn run_sync_scopes(
                                 Err(error) => ReadSlot::Failed(error),
                             }
                         }
-                        None => ReadSlot::Ready(get_issue(read_issue)),
+                        None => match &candidate {
+                            SyncCandidate::Legacy(candidate_issue) => {
+                                match legacy_issue_resolved
+                                    .get(candidate_issue)
+                                    .copied()
+                                    .flatten()
+                                {
+                                    Some(index) => ReadSlot::Ready(
+                                        resolved_scopes[index].dispatcher.get_issue(read_issue),
+                                    ),
+                                    None => ReadSlot::Ready(get_issue(read_issue)),
+                                }
+                            }
+                            _ => ReadSlot::Ready(get_issue(read_issue)),
+                        },
                     };
                     in_flight.push_back((candidate, slot));
                 }
@@ -213,6 +417,25 @@ pub(super) fn run_sync_scopes(
                     SyncCandidate::Task(task) => (task.issue, Some(task)),
                     SyncCandidate::Legacy(issue) => (issue, None),
                 };
+                let candidate_resolved_index = if task.is_none() {
+                    legacy_issue_resolved.get(&issue).copied().flatten()
+                } else {
+                    None
+                };
+                let candidate_scope_owned: Option<(String, String)> = match candidate_resolved_index
+                {
+                    Some(index) => resolved_scopes[index].scope.clone(),
+                    None => provider
+                        .scope
+                        .map(|(name, project)| (name.to_owned(), project.to_owned())),
+                };
+                let candidate_leases = match candidate_resolved_index {
+                    Some(index) => resolved_scopes[index].legacy_numeric_leases,
+                    None => provider.legacy_numeric_leases,
+                };
+                let candidate_scope = candidate_scope_owned
+                    .as_ref()
+                    .map(|(name, project)| (name.as_str(), project.as_str()));
                 let read = match slot {
                     ReadSlot::Failed(error) => return Err(error),
                     ReadSlot::Ready(read) => read,
@@ -233,7 +456,7 @@ pub(super) fn run_sync_scopes(
                     }
                     Err(error) => {
                         if all && let Some(status) = repository_redirect_status(&error) {
-                            let reported_provider = candidate_provider(task, &provider);
+                            let reported_provider = candidate_provider(task, candidate_scope);
                             let reason = crate::worktree::bounded(&format!(
                                 "repository get returned HTTP {status} redirect; skipped in --all mode"
                             ));
@@ -263,8 +486,8 @@ pub(super) fn run_sync_scopes(
                     continue;
                 }
                 let allowed_scope =
-                    allowed_scope_for(task, issue, provider.scope, provider.legacy_numeric_leases);
-                let entry = if mode != SyncMode::Report {
+                    allowed_scope_for(task, issue, candidate_scope, candidate_leases);
+                let (entry, removed_paths) = if mode != SyncMode::Report {
                     let context = match CleanupContext::load(storage, &scope.repo_identity) {
                         Ok(context) => context,
                         Err(reason) => {
@@ -280,14 +503,7 @@ pub(super) fn run_sync_scopes(
                         provider.role,
                         provider.context.clone(),
                     );
-                    let main = surviving_main.get_or_init(|| {
-                        crate::lifecycle::cleanup::target::resolve_main_checkout(
-                            runner,
-                            &scope.repo_path,
-                            &scope.repo_identity,
-                        )
-                    });
-                    let cleanup_root = main.resolve().unwrap_or(&scope.repo_path);
+                    let cleanup_root = verified_main.as_deref().unwrap_or(&scope.repo_path);
                     let outcome = cleanup_closed_issue_worktrees_in_context(
                         runner,
                         &inventory,
@@ -306,23 +522,29 @@ pub(super) fn run_sync_scopes(
                     );
                     issue_entry(&scope.repo_identity, issue, &summary.state, outcome)
                 } else {
-                    report_entry(
-                        runner,
-                        &scope.repo_identity,
-                        &scope.records,
-                        issue,
-                        &summary.state,
-                        allowed_scope.as_ref(),
+                    (
+                        report_entry(
+                            runner,
+                            &scope.repo_identity,
+                            &scope.records,
+                            verified_main.as_deref(),
+                            issue,
+                            &summary.state,
+                            allowed_scope.as_ref(),
+                        ),
+                        Vec::new(),
                     )
                 };
                 report.cleaned += entry.cleaned;
-                report.kept += entry
-                    .directories
-                    .iter()
-                    .filter(|directory| {
-                        directory.action == "kept" || directory.action == "would_keep"
-                    })
-                    .count() as u64;
+                for directory in &entry.directories {
+                    if directory.action == "kept" || directory.action == "would_keep" {
+                        kept_unique
+                            .insert((scope.repo_identity.clone(), canonical_key(&directory.path)));
+                    }
+                }
+                for path in &removed_paths {
+                    removed_unique.insert((scope.repo_identity.clone(), canonical_key(path)));
+                }
                 report.issues.push(entry);
             }
             Ok(())
@@ -343,7 +565,14 @@ pub(super) fn run_sync_scopes(
                 right.reason.as_str(),
             ))
     });
+    report.kept = kept_unique.difference(&removed_unique).count() as u64;
     Ok(report)
+}
+
+fn canonical_key(path: &str) -> String {
+    crate::worktree::canonical_or_self(std::path::Path::new(path))
+        .to_string_lossy()
+        .into_owned()
 }
 
 fn repository_redirect_status(error: &PhasegentError) -> Option<u16> {
@@ -357,7 +586,7 @@ fn repository_redirect_status(error: &PhasegentError) -> Option<u16> {
 
 fn candidate_provider(
     task: Option<&crate::worktree::DirectoryTask>,
-    provider: &SyncProviderScope<'_>,
+    effective_scope: Option<(&str, &str)>,
 ) -> String {
     if let Some(provider) = task
         .and_then(|task| task.provider.as_deref())
@@ -366,10 +595,94 @@ fn candidate_provider(
     {
         return provider.to_owned();
     }
-    provider
-        .scope
+    effective_scope
         .map(|(provider, _)| provider.to_owned())
         .unwrap_or_else(|| "unknown".to_owned())
+}
+
+fn provider_error_message(error: &PhasegentError) -> String {
+    let message = error
+        .json()
+        .get("message")
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_owned)
+        .unwrap_or_else(|| "provider request failed".to_owned());
+    crate::lifecycle::bounded(&message.replace('\n', " "))
+}
+
+fn reported_provider(
+    association: &crate::worktree::DirectoryLegacyIssue,
+    scope: Option<(&str, &str)>,
+) -> String {
+    if association.provider.is_empty() {
+        scope
+            .map(|(provider_name, _)| provider_name)
+            .unwrap_or("unknown")
+            .to_owned()
+    } else {
+        association.provider.clone()
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn record_skip(
+    report: &mut SyncReport,
+    seen: &mut BTreeSet<(String, u64, String, String, u64, String)>,
+    repo_identity: &str,
+    provider: String,
+    issue: u64,
+    project: &str,
+    external_id: u64,
+    reason: String,
+) {
+    let dedup_key = (
+        repo_identity.to_owned(),
+        issue,
+        provider.clone(),
+        project.to_owned(),
+        external_id,
+        reason.clone(),
+    );
+    if seen.insert(dedup_key) {
+        report.skipped_associations.push(SyncSkippedAssociation {
+            repo_identity: repo_identity.to_owned(),
+            provider,
+            issue,
+            reason,
+        });
+    }
+}
+
+fn scoped_association_basic_reason(
+    association: &crate::worktree::DirectoryLegacyIssue,
+) -> Option<String> {
+    let recorded = format!(
+        "provider '{}' project '{}' external id {}",
+        association.provider, association.project, association.external_id
+    );
+    if association.provider.is_empty() || association.project.is_empty() {
+        return Some(format!(
+            "incompatible scoped legacy association ({recorded}) for issue {}: the recorded provider/project scope is incomplete",
+            association.issue
+        ));
+    }
+    if association.external_id == 0 || association.external_id != association.issue {
+        return Some(format!(
+            "incompatible scoped legacy association ({recorded}) for issue {}: the recorded external id does not match the issue number",
+            association.issue
+        ));
+    }
+    if let Err(error) = crate::worktree::WorktreeScope::new(
+        &association.provider,
+        &association.project,
+        association.external_id,
+    ) {
+        return Some(format!(
+            "incompatible scoped legacy association ({recorded}) for issue {}: {}",
+            association.issue, error.message
+        ));
+    }
+    None
 }
 
 fn legacy_association_skip_reason(
@@ -437,6 +750,7 @@ fn report_entry(
     runner: &dyn WorktreeRunner,
     repo_identity: &str,
     records: &[crate::worktree::DirectoryRecord],
+    verified_main: Option<&std::path::Path>,
     issue: u64,
     remote_state: &str,
     allowed_scope: Option<&crate::worktree::WorktreeScope>,
@@ -446,15 +760,42 @@ fn report_entry(
         records: records.to_vec(),
     };
     let mut directories = Vec::new();
+    let mut seen: BTreeSet<String> = BTreeSet::new();
     for record in records.iter().filter(|record| record.has_issue(issue)) {
+        if verified_main.is_some_and(|main| {
+            crate::worktree::same_directory(record.canonical_path().as_path(), main)
+        }) {
+            continue;
+        }
+        if !seen.insert(canonical_key(&record.worktree_path)) {
+            continue;
+        }
         let directory = std::path::PathBuf::from(&record.worktree_path);
         if !directory.exists() {
+            continue;
+        }
+        let inside_main = verified_main.is_some_and(|main| {
+            record
+                .canonical_path()
+                .starts_with(crate::worktree::canonical_or_self(main))
+        });
+        let pre_guard =
+            inside_main.then(|| candidate::local_guard(runner, repo_identity, &directory));
+        if pre_guard.as_ref().is_some_and(|guard| {
+            matches!(
+                guard.protected_code,
+                Some("main_checkout" | "main_subdirectory")
+            )
+        }) {
             continue;
         }
         let verdict = if !context.directory_scope_allowed(&directory, allowed_scope) {
             Some("scoped provider association requires provider-aware cleanup".to_owned())
         } else {
-            candidate::local_guard(runner, repo_identity, &directory).protected_reason
+            match pre_guard {
+                Some(guard) => guard.protected_reason,
+                None => candidate::local_guard(runner, repo_identity, &directory).protected_reason,
+            }
         };
         let sessions = associated_sessions(records, &directory);
         let verdict = verdict.or_else(|| {
@@ -517,39 +858,59 @@ fn issue_entry(
     issue: u64,
     remote_state: &str,
     outcome: AutoCleanupOutcome,
-) -> SyncIssueReport {
+) -> (SyncIssueReport, Vec<String>) {
     match outcome {
-        AutoCleanupOutcome::Noop => SyncIssueReport {
-            repo_identity: repo_identity.to_owned(),
-            issue,
-            remote_state: remote_state.to_owned(),
-            cleaned: 0,
-            directories: Vec::new(),
-            warnings: Vec::new(),
-        },
-        AutoCleanupOutcome::Cleaned { removed, kept } => SyncIssueReport {
-            repo_identity: repo_identity.to_owned(),
-            issue,
-            remote_state: remote_state.to_owned(),
-            cleaned: removed,
-            directories: kept
-                .into_iter()
-                .map(|warning| SyncDirectoryReport {
-                    path: warning.clone(),
-                    action: "kept".to_owned(),
-                    reason: Some(warning),
-                })
-                .collect(),
-            warnings: Vec::new(),
-        },
-        AutoCleanupOutcome::Warning { reason } => SyncIssueReport {
-            repo_identity: repo_identity.to_owned(),
-            issue,
-            remote_state: remote_state.to_owned(),
-            cleaned: 0,
-            directories: Vec::new(),
-            warnings: vec![reason],
-        },
+        AutoCleanupOutcome::Noop => (
+            SyncIssueReport {
+                repo_identity: repo_identity.to_owned(),
+                issue,
+                remote_state: remote_state.to_owned(),
+                cleaned: 0,
+                directories: Vec::new(),
+                warnings: Vec::new(),
+            },
+            Vec::new(),
+        ),
+        AutoCleanupOutcome::Cleaned {
+            removed,
+            kept_directories,
+            removed_directories,
+            ..
+        } => {
+            let mut seen: BTreeSet<String> = BTreeSet::new();
+            let mut directories = Vec::new();
+            for kept in kept_directories {
+                if seen.insert(canonical_key(&kept.path)) {
+                    directories.push(SyncDirectoryReport {
+                        path: kept.path.clone(),
+                        action: "kept".to_owned(),
+                        reason: Some(kept.warning.clone()),
+                    });
+                }
+            }
+            (
+                SyncIssueReport {
+                    repo_identity: repo_identity.to_owned(),
+                    issue,
+                    remote_state: remote_state.to_owned(),
+                    cleaned: removed,
+                    directories,
+                    warnings: Vec::new(),
+                },
+                removed_directories,
+            )
+        }
+        AutoCleanupOutcome::Warning { reason } => (
+            SyncIssueReport {
+                repo_identity: repo_identity.to_owned(),
+                issue,
+                remote_state: remote_state.to_owned(),
+                cleaned: 0,
+                directories: Vec::new(),
+                warnings: vec![reason],
+            },
+            Vec::new(),
+        ),
     }
 }
 

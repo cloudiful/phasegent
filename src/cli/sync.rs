@@ -73,6 +73,53 @@ impl engine::TaskProviderResolver for RoleTaskProviderResolver {
     }
 }
 
+struct RoleLegacyProviderResolver {
+    role: Role,
+    context: crate::cli::provider_context::ProviderContext,
+}
+
+impl engine::LegacyProviderResolver for RoleLegacyProviderResolver {
+    fn resolve_for_repo(
+        &self,
+        repo_path: &Path,
+        recorded_provider: &str,
+        recorded_project: &str,
+    ) -> Result<engine::LegacyScope, crate::providers::api::PhasegentError> {
+        let context = recorded_provider_context(&self.context, recorded_provider, recorded_project);
+        let (scope, dispatcher) = context.resolve_for_checkout(self.role, repo_path)?;
+        let legacy_numeric_leases = dispatcher.capabilities().legacy_numeric_leases;
+        Ok(engine::LegacyScope {
+            dispatcher,
+            scope: Some((scope.provider.as_str().to_owned(), scope.project)),
+            legacy_numeric_leases,
+        })
+    }
+}
+
+fn recorded_provider_context(
+    context: &crate::cli::provider_context::ProviderContext,
+    recorded_provider: &str,
+    recorded_project: &str,
+) -> crate::cli::provider_context::ProviderContext {
+    if context.provider.is_some() || recorded_project.is_empty() {
+        return context.clone();
+    }
+    let normalized = recorded_provider.trim().to_ascii_lowercase();
+    let kind = match normalized.parse::<ProviderKind>() {
+        Ok(kind) => kind,
+        Err(_) => return context.clone(),
+    };
+    if !matches!(
+        kind,
+        ProviderKind::Github | ProviderKind::Gitlab | ProviderKind::Forgejo | ProviderKind::Gitea
+    ) {
+        return context.clone();
+    }
+    let mut recorded = context.clone();
+    recorded.provider = Some(kind);
+    recorded
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SyncMode {
     /// Run the guarded cleanup for the closed issue.
@@ -219,6 +266,7 @@ pub(crate) fn run_sync(
             legacy_numeric_leases: provider.capabilities().legacy_numeric_leases,
             role: Role::Orchestrator,
             context: &context,
+            legacy_resolver: None,
         },
         runner,
         storage,
@@ -277,9 +325,14 @@ pub(crate) fn execute_sync_with_caller(
         project_id,
         close_status_id,
     );
-    let provider = match context.resolve(role) {
-        Ok(provider) => provider,
-        Err(error) => return crate::cli::provider_error(error),
+    let eager_error: Option<crate::providers::api::PhasegentError> = None;
+    let provider = if all {
+        None
+    } else {
+        match context.resolve(role) {
+            Ok(provider) => Some(provider),
+            Err(error) => return crate::cli::provider_error(error),
+        }
     };
     let storage = match crate::infra::storage::Storage::open() {
         Ok(storage) => storage,
@@ -308,23 +361,50 @@ pub(crate) fn execute_sync_with_caller(
         Err(error) => return crate::cli::provider_error(error),
     };
     crate::output::progress::stage("issue sync: reconciling the worktree directories");
-    let provider_scope = crate::providers::index_store::provider_scope(&provider)
-        .ok()
+    let provider_scope = provider
+        .as_ref()
+        .and_then(|provider| crate::providers::index_store::provider_scope(provider).ok())
         .map(|scope| (scope.source, scope.project));
     let task_provider = RoleTaskProviderResolver {
         role,
         context: context.clone(),
     };
+    let legacy_provider = RoleLegacyProviderResolver {
+        role,
+        context: context.clone(),
+    };
+    let get_issue = |issue: u64| -> Result<
+        crate::providers::IssueSummary,
+        crate::providers::api::PhasegentError,
+    > {
+        match &provider {
+            Some(provider) => provider.get_issue(issue),
+            None => match &eager_error {
+                Some(error) => Err(error.clone()),
+                None => Err(crate::providers::api::PhasegentError::config(
+                    "no provider could be resolved for issue sync",
+                )),
+            },
+        }
+    };
     match run_sync_resolved(
-        &|issue| provider.get_issue(issue),
+        &get_issue,
         Some(&task_provider),
         engine::SyncProviderScope {
             scope: provider_scope
                 .as_ref()
                 .map(|(a, b)| (a.as_str(), b.as_str())),
-            legacy_numeric_leases: provider.capabilities().legacy_numeric_leases,
+            legacy_numeric_leases: provider
+                .as_ref()
+                .map(|provider| provider.capabilities().legacy_numeric_leases)
+                .unwrap_or(false),
             role,
             context: &context,
+            legacy_resolver: if all {
+                Some(&legacy_provider as &dyn engine::LegacyProviderResolver)
+            } else {
+                None
+            },
         },
         &runner,
         &mut setup,
@@ -448,6 +528,7 @@ where
             legacy_numeric_leases,
             role,
             context,
+            legacy_resolver: None,
         },
         runner,
         &mut setup,

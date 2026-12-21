@@ -59,12 +59,21 @@ use crate::worktree::DirectoryRecord;
 use crate::worktree::host::{HostApi, production};
 use crate::worktree::same_directory;
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct KeptDirectory {
+    pub(crate) path: String,
+    pub(crate) reason: String,
+    pub(crate) warning: String,
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum AutoCleanupOutcome {
     Noop,
     Cleaned {
         removed: u64,
         kept: Vec<String>,
+        kept_directories: Vec<KeptDirectory>,
+        removed_directories: Vec<String>,
     },
     /// The repository identity or the registry could not be resolved.
     /// Nothing was deleted; the remote close already succeeded, so this
@@ -337,6 +346,8 @@ pub(crate) fn cleanup_closed_issue_worktrees_in_context(
     let mut hosted_removed = false;
     let mut removed = 0u64;
     let mut kept: Vec<String> = Vec::new();
+    let mut kept_directories: Vec<KeptDirectory> = Vec::new();
+    let mut removed_directories: Vec<String> = Vec::new();
     // A provider-scoped pass only considers the closed issue's own
     // associations: a same-number legacy row, or a row of another provider
     // scope, is never a candidate of this pass (it stays untouched).
@@ -354,28 +365,38 @@ pub(crate) fn cleanup_closed_issue_worktrees_in_context(
                 .and_then(std::fs::canonicalize)
                 .and_then(|cwd| directory.canonicalize().map(|path| !cwd.starts_with(path)));
             if !matches!(outside, Ok(true)) {
-                kept.push(kept_entry(
+                push_kept(
+                    &mut kept,
+                    &mut kept_directories,
                     issue,
                     "acquire must preserve its current checkout",
                     &record.worktree_path,
-                ));
+                );
                 continue;
             }
             if !record.tasks.iter().any(|task| {
                 task.issue == issue
                     && Some(task.task_id) == allowed_scope.and_then(|scope| scope.task_id())
             }) {
-                kept.push(kept_entry(issue, "acquire requires a matching durable task; verify legacy ownership with worktree prune --dryrun --verbose", &record.worktree_path));
+                push_kept(
+                    &mut kept,
+                    &mut kept_directories,
+                    issue,
+                    "acquire requires a matching durable task; verify legacy ownership with worktree prune --dryrun --verbose",
+                    &record.worktree_path,
+                );
                 continue;
             }
             closure.refresh();
         }
         if !context.directory_scope_allowed(&directory, allowed_scope) {
-            kept.push(kept_entry(
+            push_kept(
+                &mut kept,
+                &mut kept_directories,
                 issue,
                 "scoped provider association requires provider-aware cleanup",
                 &record.worktree_path,
-            ));
+            );
             continue;
         }
         // The local guards run first and read nothing from the host: a main
@@ -384,8 +405,21 @@ pub(crate) fn cleanup_closed_issue_worktrees_in_context(
         // cache-only verdict carries its initial inventory as the baseline the
         // later removal must still match.
         let local = candidate::local_guard(runner, &context.identity, &directory);
+        if matches!(
+            local.protected_code,
+            Some("main_checkout" | "main_subdirectory")
+        ) && matches!(mode, CleanupMode::Sync | CleanupMode::Acquire)
+        {
+            continue;
+        }
         if let Some(reason) = local.protected_reason {
-            kept.push(kept_entry(issue, &reason, &record.worktree_path));
+            push_kept(
+                &mut kept,
+                &mut kept_directories,
+                issue,
+                &reason,
+                &record.worktree_path,
+            );
             continue;
         }
         let cache = local.cache;
@@ -401,7 +435,13 @@ pub(crate) fn cleanup_closed_issue_worktrees_in_context(
             &directory,
             allowed_scope.filter(|_| retry.is_none()),
         ) {
-            kept.push(kept_entry(issue, &reason, &record.worktree_path));
+            push_kept(
+                &mut kept,
+                &mut kept_directories,
+                issue,
+                &reason,
+                &record.worktree_path,
+            );
             continue;
         }
         let blocked = guard.keep_reason(
@@ -412,7 +452,13 @@ pub(crate) fn cleanup_closed_issue_worktrees_in_context(
             session,
         );
         if let Some(reason) = blocked {
-            kept.push(kept_entry(issue, &reason, &record.worktree_path));
+            push_kept(
+                &mut kept,
+                &mut kept_directories,
+                issue,
+                &reason,
+                &record.worktree_path,
+            );
             continue;
         }
         // The guard moved the family (or found it already gone). Its answers
@@ -433,7 +479,13 @@ pub(crate) fn cleanup_closed_issue_worktrees_in_context(
             cache.as_ref(),
             allowed_scope,
         ) {
-            kept.push(kept_entry(issue, &reason, &record.worktree_path));
+            push_kept(
+                &mut kept,
+                &mut kept_directories,
+                issue,
+                &reason,
+                &record.worktree_path,
+            );
             continue;
         }
         // The only mutation allowed before the no-force removal is the shared
@@ -452,17 +504,25 @@ pub(crate) fn cleanup_closed_issue_worktrees_in_context(
                     None,
                 )
             {
-                kept.push(kept_entry(issue, &reason, &record.worktree_path));
+                push_kept(
+                    &mut kept,
+                    &mut kept_directories,
+                    issue,
+                    &reason,
+                    &record.worktree_path,
+                );
                 continue;
             }
             if let Err(reason) =
                 crate::worktree::cache::clear_cache_only(runner, &directory, cache.as_ref())
             {
-                kept.push(kept_entry(
+                push_kept(
+                    &mut kept,
+                    &mut kept_directories,
                     issue,
                     &format!("cache cleanup could not finish ({reason})"),
                     &record.worktree_path,
-                ));
+                );
                 continue;
             }
             // Clearing the cache can take a while, so every applicable safety
@@ -481,11 +541,13 @@ pub(crate) fn cleanup_closed_issue_worktrees_in_context(
                 closure,
                 allowed_scope,
             ) {
-                kept.push(kept_entry(
+                push_kept(
+                    &mut kept,
+                    &mut kept_directories,
                     issue,
                     &format!("kept after cache cleanup ({reason})"),
                     &record.worktree_path,
-                ));
+                );
                 continue;
             }
         }
@@ -502,6 +564,7 @@ pub(crate) fn cleanup_closed_issue_worktrees_in_context(
         match crate::worktree::worktree_remove(runner, &directory, &directory) {
             Ok(()) => {
                 removed += 1;
+                removed_directories.push(record.worktree_path.clone());
                 hosted_removed |= !associated_sessions(&context.records, &directory).is_empty();
                 if let Some(storage) = storage
                     && let Err(reason) = reclaim::after_removal(storage, &context.identity, record)
@@ -515,14 +578,16 @@ pub(crate) fn cleanup_closed_issue_worktrees_in_context(
                     );
                 }
             }
-            Err(error) => kept.push(kept_entry(
+            Err(error) => push_kept(
+                &mut kept,
+                &mut kept_directories,
                 issue,
                 &format!(
                     "worktree removal failed ({})",
                     super::bounded(&error.message)
                 ),
                 &record.worktree_path,
-            )),
+            ),
         }
     }
     if hosted_removed && managed_cleanup {
@@ -542,7 +607,12 @@ pub(crate) fn cleanup_closed_issue_worktrees_in_context(
     if removed == 0 && kept.is_empty() {
         return AutoCleanupOutcome::Noop;
     }
-    AutoCleanupOutcome::Cleaned { removed, kept }
+    AutoCleanupOutcome::Cleaned {
+        removed,
+        kept,
+        kept_directories,
+        removed_directories,
+    }
 }
 
 /// The post-movement re-verification every removal path shares: reload the
@@ -763,4 +833,20 @@ fn refresh_inventory_from_surviving_main(
 
 fn kept_entry(issue: u64, reason: &str, directory: &str) -> String {
     format!("issue {issue} closed; kept worktree ({reason}): {directory}")
+}
+
+fn push_kept(
+    kept: &mut Vec<String>,
+    kept_directories: &mut Vec<KeptDirectory>,
+    issue: u64,
+    reason: &str,
+    directory: &str,
+) {
+    let warning = kept_entry(issue, reason, directory);
+    kept.push(warning.clone());
+    kept_directories.push(KeptDirectory {
+        path: directory.to_owned(),
+        reason: reason.to_owned(),
+        warning,
+    });
 }

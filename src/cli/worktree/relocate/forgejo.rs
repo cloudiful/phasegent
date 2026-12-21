@@ -311,6 +311,85 @@ fn verify_linked_record(
     Ok(())
 }
 
+fn verify_main_record(
+    runner: &dyn WorktreeRunner,
+    record: &DirectoryRecord,
+    main_path: &Path,
+    identity: &str,
+) -> Result<(), String> {
+    let path = Path::new(&record.worktree_path);
+    if !path.is_absolute()
+        || path
+            .components()
+            .any(|component| matches!(component, Component::CurDir | Component::ParentDir))
+    {
+        return Err("registered path is not a normalized absolute path".to_owned());
+    }
+    let metadata = match std::fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Err("registered path is missing".to_owned());
+        }
+        Err(_) => return Err("registered path cannot be inspected".to_owned()),
+    };
+    if metadata.file_type().is_symlink() || !metadata.is_dir() {
+        return Err("registered path is not a real directory".to_owned());
+    }
+    let canonical = path
+        .canonicalize()
+        .map_err(|_| "registered path cannot be canonicalized".to_owned())?;
+    if canonical != path {
+        return Err("registered path is not canonical".to_owned());
+    }
+    if path != main_path {
+        return Err("registered path is not the verified main checkout".to_owned());
+    }
+    if record.repo_identity != identity {
+        return Err(
+            "registered repository identity does not match the verified current repository identity"
+                .to_owned(),
+        );
+    }
+    let checkout_path = Path::new(&record.checkout_path);
+    if !checkout_path.is_absolute() || worktree::canonical_or_self(checkout_path) != main_path {
+        return Err(
+            "registered checkout path does not match the verified current main checkout".to_owned(),
+        );
+    }
+    let (git_dir, common) = git::checkout_git_dirs(runner, path)
+        .map_err(|error| format!("main Git metadata could not be verified: {}", error.message))?;
+    if common != identity {
+        return Err("main checkout does not resolve to the current repository identity".to_owned());
+    }
+    if git_dir != common {
+        return Err("registered path is not the main checkout".to_owned());
+    }
+    let root = git::checkout_root(runner, path)
+        .map_err(|error| format!("checkout root could not be verified: {}", error.message))?;
+    if root != path {
+        return Err("checkout root does not match the registered path".to_owned());
+    }
+    let branch = git::current_branch_for(runner, path)
+        .map_err(|error| format!("main branch could not be verified: {}", error.message))?;
+    if branch != record.branch {
+        return Err("main checkout branch does not match the registered branch".to_owned());
+    }
+    Ok(())
+}
+
+fn verify_record(
+    runner: &dyn WorktreeRunner,
+    record: &DirectoryRecord,
+    main_path: &Path,
+    identity: &str,
+) -> Result<(), String> {
+    if Path::new(&record.worktree_path) == main_path {
+        verify_main_record(runner, record, main_path, identity)
+    } else {
+        verify_linked_record(runner, record, main_path, identity)
+    }
+}
+
 struct EvalContext<'a> {
     runner: &'a dyn WorktreeRunner,
     storage: &'a Storage,
@@ -329,9 +408,7 @@ impl EvalContext<'_> {
             new_keys: BTreeMap::new(),
             reason: Some(reason),
         };
-        if let Err(reason) =
-            verify_linked_record(self.runner, record, self.main_path, self.identity)
-        {
+        if let Err(reason) = verify_record(self.runner, record, self.main_path, self.identity) {
             return Ok(ineligible(reason));
         }
         let canonical = Path::new(&record.worktree_path);
@@ -661,7 +738,7 @@ fn apply(
             ));
         }
         for entry in &chosen {
-            verify_linked_record(runner, &entry.record, &fresh_main, &fresh_identity).map_err(
+            verify_record(runner, &entry.record, &fresh_main, &fresh_identity).map_err(
                 |reason| {
                     WorktreeError::new(
                         "conflict",

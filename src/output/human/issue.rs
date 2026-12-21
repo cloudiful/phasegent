@@ -109,9 +109,32 @@ pub(crate) fn render_sync(value: &Value, context: &OutputContext) -> String {
     lines.field(0, "Checked", &checked.to_string());
     lines.field(0, "Not closed", &count("not_closed").to_string());
     lines.field(0, "Not found", &count("not_found").to_string());
-    lines.field(0, "Cleaned", &count("cleaned").to_string());
-    lines.field(0, "Kept", &count("kept").to_string());
-    lines.field(0, "Issues", &issues.len().to_string());
+    lines.field(0, "Cleaned directories", &count("cleaned").to_string());
+    lines.field(0, "Unique kept directories", &count("kept").to_string());
+    lines.field(0, "Closed issues", &issues.len().to_string());
+    let issue_warnings: Vec<&str> = issues
+        .iter()
+        .flat_map(|issue| {
+            issue
+                .get("warnings")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+        })
+        .filter_map(|warning| warning.as_str())
+        .collect();
+    if !issue_warnings.is_empty() {
+        lines.field(0, "Issue warnings", &issue_warnings.len().to_string());
+        for warning in issue_warnings.iter().take(3) {
+            lines.item(0, &single_line(warning));
+        }
+        if issue_warnings.len() > 3 {
+            lines.item(
+                0,
+                &format!("{} more issue warnings not shown", issue_warnings.len() - 3),
+            );
+        }
+    }
     if let Some(repos) = value.get("skipped_repos").and_then(Value::as_array)
         && !repos.is_empty()
     {
@@ -135,23 +158,112 @@ pub(crate) fn render_sync(value: &Value, context: &OutputContext) -> String {
         && !skipped.is_empty()
     {
         lines.field(0, "Skipped associations", &skipped.len().to_string());
-        for entry in skipped.iter().take(3) {
-            let identity = entry
-                .get("repo_identity")
+        let mut groups: std::collections::BTreeMap<String, Vec<&Value>> =
+            std::collections::BTreeMap::new();
+        for entry in skipped {
+            let reason = entry
+                .get("reason")
                 .and_then(Value::as_str)
-                .unwrap_or("-");
-            let provider = entry.get("provider").and_then(Value::as_str).unwrap_or("-");
-            let issue = entry
-                .get("issue")
-                .and_then(Value::as_u64)
-                .map_or_else(|| "-".to_owned(), |number| number.to_string());
-            let reason = entry.get("reason").and_then(Value::as_str).unwrap_or("-");
-            lines.item(0, &format!("{identity} #{issue} ({provider}): {reason}"));
+                .unwrap_or("-")
+                .to_owned();
+            groups.entry(reason).or_default().push(entry);
         }
-        if skipped.len() > 3 {
+        let mut ordered: Vec<(String, Vec<&Value>)> = groups.into_iter().collect();
+        ordered.sort_by(|left, right| {
+            right
+                .1
+                .len()
+                .cmp(&left.1.len())
+                .then_with(|| left.0.cmp(&right.0))
+        });
+        let short_label = |reason: &str| -> String {
+            let lowered = reason.to_ascii_lowercase();
+            if lowered.contains("unscoped legacy") {
+                return "unscoped legacy associations".to_owned();
+            }
+            if lowered.contains("redirect") {
+                if let Some(pos) = lowered.find("http ") {
+                    let status: String = lowered[pos + 5..]
+                        .chars()
+                        .take_while(|c| c.is_ascii_digit())
+                        .collect();
+                    if !status.is_empty() {
+                        return format!("repository redirect (HTTP {status})");
+                    }
+                }
+                return "repository redirect".to_owned();
+            }
+            if lowered.contains("credential") || lowered.contains("not configured") {
+                return "missing provider credentials".to_owned();
+            }
+            if lowered.contains("could not resolve") {
+                return "unresolved provider scope".to_owned();
+            }
+            if lowered.contains("conflicting recorded provider scopes") {
+                return "conflicting recorded provider scopes".to_owned();
+            }
+            if lowered.contains("incompatible")
+                || lowered.contains("does not match")
+                || lowered.contains("not attest")
+            {
+                return "incompatible recorded provider scope".to_owned();
+            }
+            let flat = single_line(reason);
+            if flat.chars().count() > 64 {
+                format!("{}…", flat.chars().take(63).collect::<String>())
+            } else {
+                flat
+            }
+        };
+        let is_actionable = |reason: &str| {
+            let lowered = reason.to_ascii_lowercase();
+            !lowered.contains("unscoped legacy")
+                && (lowered.contains("redirect")
+                    || lowered.contains("credential")
+                    || lowered.contains("not configured")
+                    || lowered.contains("could not resolve")
+                    || lowered.contains("origin")
+                    || lowered.contains("does not match")
+                    || lowered.contains("incompatible")
+                    || lowered.contains("not attest")
+                    || lowered.contains("conflicting"))
+        };
+        for (reason, entries) in ordered.iter().take(3) {
+            let label = short_label(reason);
+            let mut line = if entries.len() > 1 {
+                format!("{label} (x{})", entries.len())
+            } else {
+                label
+            };
+            if is_actionable(reason)
+                && let Some(entry) = entries.first()
+            {
+                let repo = entry
+                    .get("repo_identity")
+                    .and_then(Value::as_str)
+                    .unwrap_or("-");
+                let provider = entry.get("provider").and_then(Value::as_str).unwrap_or("-");
+                match entry.get("issue").and_then(Value::as_u64) {
+                    Some(issue) => {
+                        line.push_str(&format!(
+                            " — {} {provider} issue {issue}",
+                            single_line(repo)
+                        ));
+                    }
+                    None => {
+                        line.push_str(&format!(" — {} {provider}", single_line(repo)));
+                    }
+                }
+            }
+            lines.item(0, &line);
+        }
+        if ordered.len() > 3 {
             lines.item(
                 0,
-                &format!("{} more skipped associations not shown", skipped.len() - 3),
+                &format!(
+                    "{} more skipped-association reasons not shown",
+                    ordered.len() - 3
+                ),
             );
         }
     }
