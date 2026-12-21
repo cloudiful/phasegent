@@ -11,7 +11,7 @@ use super::super::{
 pub(super) const OPS: &[CommandSpec] = &[
     group(
         "worktree",
-        "Registered worktree directories (acquire/prune orchestrator-only; status/list readable by orchestrator, executor, reviewer)",
+        "Registered worktree directories (acquire/prune/detach-legacy orchestrator-only; status/list readable by orchestrator, executor, reviewer)",
         RoleAccess::Open,
         ProviderScope::Any,
         &[
@@ -50,6 +50,12 @@ pub(super) const OPS: &[CommandSpec] = &[
                 "Prune registered worktrees",
                 ACCESS_ORCHESTRATOR,
                 "worktree prune",
+            ),
+            leaf_op(
+                "detach-legacy",
+                "Detach obsolete bare legacy associations",
+                ACCESS_ORCHESTRATOR,
+                "worktree detach-legacy",
             ),
         ],
     ),

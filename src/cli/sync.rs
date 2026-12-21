@@ -119,6 +119,14 @@ pub(crate) struct SyncSkippedRepo {
 }
 
 #[derive(Debug, Serialize)]
+pub(crate) struct SyncSkippedAssociation {
+    pub repo_identity: String,
+    pub provider: String,
+    pub issue: u64,
+    pub reason: String,
+}
+
+#[derive(Debug, Serialize)]
 pub(crate) struct SyncReport {
     pub mode: &'static str,
     pub all: bool,
@@ -129,6 +137,8 @@ pub(crate) struct SyncReport {
     pub kept: u64,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub skipped_repos: Vec<SyncSkippedRepo>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub skipped_associations: Vec<SyncSkippedAssociation>,
     pub issues: Vec<SyncIssueReport>,
 }
 
@@ -143,6 +153,7 @@ impl SyncReport {
             cleaned: 0,
             kept: 0,
             skipped_repos: Vec::new(),
+            skipped_associations: Vec::new(),
             issues: Vec::new(),
         }
     }

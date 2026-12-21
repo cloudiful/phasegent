@@ -882,6 +882,116 @@ pub fn remove_directory(
     Ok(removed as u64)
 }
 
+pub fn detach_legacy_associations(
+    storage: &Storage,
+    repo_identity: &str,
+    directory_id: &str,
+    checkout_path: &Path,
+    expected_issues: &[u64],
+) -> Result<Vec<u64>, WorktreeError> {
+    if expected_issues.is_empty() {
+        return Err(WorktreeError::new(
+            "argument",
+            "detaching legacy associations requires at least one expected issue",
+        ));
+    }
+    let mut expected = expected_issues.to_vec();
+    expected.sort_unstable();
+    if expected
+        .iter()
+        .any(|issue| *issue == 0 || *issue > i64::MAX as u64)
+        || expected.windows(2).any(|pair| pair[0] == pair[1])
+    {
+        return Err(WorktreeError::new(
+            "argument",
+            "expected issues must be unique positive integers within range",
+        ));
+    }
+    let checkout = super::canonical_or_self(checkout_path);
+    let transaction = rusqlite::Transaction::new_unchecked(
+        &storage.connection,
+        rusqlite::TransactionBehavior::Immediate,
+    )
+    .map_err(|error| WorktreeError::new("storage", format!("begin legacy detach: {error}")))?;
+    let recorded_path: Option<String> = transaction
+        .query_row(
+            "SELECT worktree_path FROM worktree_directories \
+             WHERE repo_identity = ?1 AND directory_id = ?2",
+            rusqlite::params![repo_identity, directory_id],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|error| WorktreeError::new("storage", format!("read directory: {error}")))?;
+    let Some(recorded_path) = recorded_path else {
+        return Err(WorktreeError::new(
+            "conflict",
+            "the directory id does not match the verified current main checkout",
+        ));
+    };
+    if super::canonical_or_self(Path::new(&recorded_path)) != checkout {
+        return Err(WorktreeError::new(
+            "conflict",
+            "the directory id does not match the verified current main checkout",
+        ));
+    }
+    let mut actual: Vec<u64> = {
+        let mut statement = transaction
+            .prepare(
+                "SELECT issue FROM worktree_directory_legacy_issues \
+                 WHERE directory_id = ?1 AND provider = '' AND project = '' \
+                   AND external_id = 0 ORDER BY issue",
+            )
+            .map_err(|error| {
+                WorktreeError::new("storage", format!("prepare legacy issue read: {error}"))
+            })?;
+        let rows = statement
+            .query_map(rusqlite::params![directory_id], |row| row.get::<_, i64>(0))
+            .map_err(|error| {
+                WorktreeError::new("storage", format!("read legacy issues: {error}"))
+            })?;
+        let mut issues = Vec::new();
+        for row in rows {
+            let issue = row
+                .map_err(|error| WorktreeError::new("storage", format!("legacy issue: {error}")))?;
+            issues.push(positive(issue));
+        }
+        issues
+    };
+    actual.sort_unstable();
+    actual.dedup();
+    if actual != expected {
+        return Err(WorktreeError::new(
+            "conflict",
+            format!(
+                "expected bare legacy issues {:?} do not match the current registry set {:?}",
+                expected, actual
+            ),
+        ));
+    }
+    for issue in &actual {
+        let removed = transaction
+            .execute(
+                "DELETE FROM worktree_directory_legacy_issues \
+                 WHERE directory_id = ?1 AND issue = ?2 \
+                   AND provider = '' AND project = '' AND external_id = 0",
+                rusqlite::params![directory_id, *issue as i64],
+            )
+            .map_err(|error| {
+                WorktreeError::new("storage", format!("delete legacy association: {error}"))
+            })?;
+        if removed != 1 {
+            return Err(WorktreeError::new(
+                "conflict",
+                "the registry changed while detaching legacy associations",
+            ));
+        }
+    }
+    transaction
+        .commit()
+        .map_err(|error| WorktreeError::new("storage", format!("commit legacy detach: {error}")))?;
+    Ok(actual)
+}
+
 /// Every recorded repository identity, in deterministic order.
 pub fn repo_identities(storage: &Storage) -> Result<Vec<String>, WorktreeError> {
     let mut identities = Vec::new();

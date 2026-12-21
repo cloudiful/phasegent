@@ -29,6 +29,7 @@ use crate::worktree::WorktreeError;
 use crate::worktree::repo_identity;
 
 pub(crate) mod acquire;
+mod detach_legacy;
 mod locked;
 pub(crate) mod pi;
 mod probe;
@@ -134,6 +135,7 @@ pub(crate) fn execute_worktree_scoped(
             WorktreeCommand::List { .. } => "worktree list",
             WorktreeCommand::Probe { .. } => "worktree probe",
             WorktreeCommand::Prune { .. } => "worktree prune",
+            WorktreeCommand::DetachLegacy { .. } => "worktree detach-legacy",
         };
         return super::managed_denial(operation);
     }
@@ -253,6 +255,11 @@ pub(crate) fn execute_worktree_scoped(
             issue,
             session,
         } => probe::execute_probe(path.as_deref(), issue, session.as_deref()),
+        WorktreeCommand::DetachLegacy {
+            apply,
+            directory_id,
+            issues,
+        } => detach_legacy::execute_detach_legacy(apply, directory_id.as_deref(), &issues),
         WorktreeCommand::Prune {
             repo,
             // Accepted compatibility no-op: removal is the default now, driven
@@ -290,6 +297,7 @@ fn worktree_operation(command: &WorktreeCommand) -> Option<&'static str> {
         WorktreeCommand::List { .. } => "worktree list",
         WorktreeCommand::Probe { .. } => "worktree probe",
         WorktreeCommand::Prune { .. } => "worktree prune",
+        WorktreeCommand::DetachLegacy { .. } => "worktree detach-legacy",
     })
 }
 
@@ -297,7 +305,9 @@ fn worktree_operation(command: &WorktreeCommand) -> Option<&'static str> {
 fn worktree_authorized(caller: CallerContext, operation: &str) -> bool {
     match operation {
         "worktree handoff" => caller == CallerContext::Operator,
-        "worktree acquire" | "worktree prune" => caller.is_orchestrator_authorized(),
+        "worktree acquire" | "worktree prune" | "worktree detach-legacy" => {
+            caller.is_orchestrator_authorized()
+        }
         _ => caller.is_worktree_read_authorized(),
     }
 }

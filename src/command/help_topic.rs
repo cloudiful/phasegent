@@ -156,7 +156,16 @@ pub(crate) fn help_topic(
         "worktree" => match subcommand {
             None => Ok(HelpTopic::Worktree),
             Some(value)
-                if ["acquire", "handoff", "status", "list", "probe", "prune"].contains(&value) =>
+                if [
+                    "acquire",
+                    "handoff",
+                    "status",
+                    "list",
+                    "probe",
+                    "prune",
+                    "detach-legacy",
+                ]
+                .contains(&value) =>
             {
                 Ok(HelpTopic::WorktreeCommand(value.to_owned()))
             }

@@ -17,6 +17,7 @@ const EXPECTED_ORCHESTRATOR_ONLY: &[&str] = &[
     "timer recover",
     "timer start",
     "worktree acquire",
+    "worktree detach-legacy",
     "worktree prune",
 ];
 

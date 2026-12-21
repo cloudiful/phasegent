@@ -43,6 +43,7 @@ pub(crate) fn parse_worktree(args: &[String]) -> Result<Command, String> {
         "list" => parse_list(args),
         "probe" => parse_probe(args),
         "prune" => parse_prune(args),
+        "detach-legacy" => parse_detach_legacy(args),
         value => Err(format!("unknown worktree command '{value}'")),
     }
 }
@@ -210,6 +211,69 @@ fn parse_probe(args: &[String]) -> Result<Command, String> {
         path,
         issue,
         session,
+    }))
+}
+
+fn parse_detach_legacy(args: &[String]) -> Result<Command, String> {
+    validate_options(
+        args,
+        0,
+        &["--directory-id", "--issues"],
+        &["--apply"],
+        "worktree detach-legacy",
+    )?;
+    let apply = has_flag(args, "--apply");
+    let directory_id = optional_nonempty_option(args, "--directory-id", "worktree detach-legacy")?;
+    let issues_raw = optional_nonempty_option(args, "--issues", "worktree detach-legacy")?;
+    if !apply {
+        if directory_id.is_some() || issues_raw.is_some() {
+            return Err(
+                "worktree detach-legacy --directory-id and --issues require --apply".to_owned(),
+            );
+        }
+        return Ok(Command::Worktree(WorktreeCommand::DetachLegacy {
+            apply: false,
+            directory_id: None,
+            issues: Vec::new(),
+        }));
+    }
+    let directory_id = directory_id
+        .ok_or_else(|| "worktree detach-legacy --apply requires --directory-id".to_owned())?;
+    let issues_raw =
+        issues_raw.ok_or_else(|| "worktree detach-legacy --apply requires --issues".to_owned())?;
+    let mut issues = Vec::new();
+    for raw in issues_raw.split(',') {
+        let text = raw.trim();
+        if text.is_empty() {
+            return Err(
+                "worktree detach-legacy --issues must be a non-empty comma-separated list of issue numbers"
+                    .to_owned(),
+            );
+        }
+        let issue: u64 = text.parse().map_err(|_| {
+            "worktree detach-legacy --issues must be a comma-separated list of positive integers"
+                .to_owned()
+        })?;
+        if issue == 0 || issue > i64::MAX as u64 {
+            return Err(
+                "worktree detach-legacy --issues must contain positive issue numbers within range"
+                    .to_owned(),
+            );
+        }
+        if issues.contains(&issue) {
+            return Err(
+                "worktree detach-legacy --issues must contain unique issue numbers".to_owned(),
+            );
+        }
+        issues.push(issue);
+    }
+    if issues.is_empty() {
+        return Err("worktree detach-legacy --issues must not be empty".to_owned());
+    }
+    Ok(Command::Worktree(WorktreeCommand::DetachLegacy {
+        apply: true,
+        directory_id: Some(directory_id),
+        issues,
     }))
 }
 
