@@ -132,5 +132,6 @@ fn worktree_name(command: &WorktreeCommand) -> &'static str {
         WorktreeCommand::Probe { .. } => "probe",
         WorktreeCommand::Prune { .. } => "prune",
         WorktreeCommand::DetachLegacy { .. } => "detach-legacy",
+        WorktreeCommand::Relocate { .. } => "relocate",
     }
 }

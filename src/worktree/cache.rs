@@ -22,7 +22,7 @@ use super::{WorktreeRunner, bounded};
 
 /// The maximum number of filesystem entries one cache inventory may contain.
 /// A larger cache is uncertainty, not a cleanup candidate.
-pub(crate) const MAX_CACHE_ENTRIES: usize = 4096;
+pub(crate) const MAX_CACHE_ENTRIES: usize = 16384;
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 struct FileIdentity {

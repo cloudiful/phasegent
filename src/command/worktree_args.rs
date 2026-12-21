@@ -32,6 +32,26 @@
 /// `acquire` and `list` also accept `--no-sync` (issue 552 Phase 2): the
 /// pre-subcommand reconciliation pass described on
 /// [`WorktreeCommand::sync_taxi`] is skipped for that invocation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RetireLegacySelection {
+    pub directory_id: String,
+    pub issues: Vec<u64>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum PruneSelection {
+    #[default]
+    All,
+    Directories(Vec<String>),
+    RetireLegacy(Vec<RetireLegacySelection>),
+}
+
+impl PruneSelection {
+    pub fn is_selected(&self) -> bool {
+        !matches!(self, Self::All)
+    }
+}
+
 #[derive(Debug)]
 #[allow(dead_code)]
 pub enum WorktreeCommand {
@@ -87,6 +107,13 @@ pub enum WorktreeCommand {
         directory_id: Option<String>,
         issues: Vec<u64>,
     },
+    Relocate {
+        from: Option<String>,
+        forgejo_from: Option<String>,
+        forgejo_repo_id: Option<u64>,
+        apply: bool,
+        directory_ids: Vec<String>,
+    },
     Prune {
         repo: Option<String>,
         /// Accepted compatibility no-op: removal is the default now, so this
@@ -96,6 +123,7 @@ pub enum WorktreeCommand {
         /// Explicit read-only preview (`--dryrun`/`--dry-run`): classify and
         /// report without mutating any directory or registry row.
         dry_run: bool,
+        selection: PruneSelection,
         /// The legacy output selection of the prune: `"text"` (the parse-time
         /// default) or `"json"` (an explicit `--json` or `--format json`).
         /// The effective format follows the resolved global output mode
@@ -129,6 +157,7 @@ impl WorktreeCommand {
             | Self::List { .. }
             | Self::Prune { .. }
             | Self::DetachLegacy { .. }
+            | Self::Relocate { .. }
             | Self::Status { .. }
             | Self::Handoff { .. }
             | Self::Probe { .. } => None,

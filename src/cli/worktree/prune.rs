@@ -22,6 +22,7 @@
 //! no-force removal.
 
 use std::cell::Cell;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -29,6 +30,7 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 
 use crate::cli::{print_json, structured_error};
+use crate::command::PruneSelection;
 use crate::infra::diag_log::{self, DiagLogger, EventKind, RunCounts};
 use crate::infra::storage::Storage;
 use crate::lifecycle::cleanup::TargetResolver;
@@ -45,6 +47,8 @@ mod active_guard;
 mod inventory;
 mod timing;
 mod worktrees;
+
+pub(super) type LegacyAttestations = BTreeMap<String, Vec<u64>>;
 
 #[cfg(test)]
 #[path = "prune/tests_logging.rs"]
@@ -206,11 +210,103 @@ enum Scope {
     Skipped { identity: String, reason: String },
 }
 
+fn prepare_selection(
+    records: Vec<registry::DirectoryRecord>,
+    selection: &PruneSelection,
+) -> Result<(Vec<registry::DirectoryRecord>, LegacyAttestations), String> {
+    match selection {
+        PruneSelection::All => Ok((records, LegacyAttestations::new())),
+        PruneSelection::Directories(ids) => {
+            let mut unique: BTreeSet<&str> = BTreeSet::new();
+            for id in ids {
+                if !unique.insert(id.as_str()) {
+                    return Err(format!(
+                        "worktree prune --directory-id must contain unique IDs; duplicate '{id}'"
+                    ));
+                }
+            }
+            let known: BTreeSet<&str> = records
+                .iter()
+                .map(|record| record.directory_id.as_str())
+                .collect();
+            for id in &unique {
+                if !known.contains(id) {
+                    return Err(format!(
+                        "worktree prune --directory-id '{id}' does not match any registered directory in this repository"
+                    ));
+                }
+            }
+            let selected = records
+                .into_iter()
+                .filter(|record| unique.contains(record.directory_id.as_str()))
+                .collect();
+            Ok((selected, LegacyAttestations::new()))
+        }
+        PruneSelection::RetireLegacy(entries) => {
+            let mut attestations = LegacyAttestations::new();
+            for entry in entries {
+                if entry.issues.is_empty() {
+                    return Err(format!(
+                        "worktree prune --retire-legacy for directory '{}' requires at least one issue",
+                        entry.directory_id
+                    ));
+                }
+                if attestations.contains_key(&entry.directory_id) {
+                    return Err(format!(
+                        "worktree prune --retire-legacy must contain unique directory IDs; duplicate '{}'",
+                        entry.directory_id
+                    ));
+                }
+                let record = records
+                    .iter()
+                    .find(|record| record.directory_id == entry.directory_id)
+                    .ok_or_else(|| {
+                        format!(
+                            "worktree prune --retire-legacy '{}' does not match any registered directory in this repository",
+                            entry.directory_id
+                        )
+                    })?;
+                if let Some(reason) =
+                    worktrees::retirement_closure(record, &entry.issues).keep_reason()
+                {
+                    return Err(format!(
+                        "worktree prune --retire-legacy for directory '{}' does not match the registered associations: {reason}",
+                        entry.directory_id
+                    ));
+                }
+                let mut issues = entry.issues.clone();
+                issues.sort_unstable();
+                issues.dedup();
+                if issues.len() != entry.issues.len() {
+                    return Err(format!(
+                        "worktree prune --retire-legacy issues for directory '{}' must be unique",
+                        entry.directory_id
+                    ));
+                }
+                attestations.insert(entry.directory_id.clone(), issues);
+            }
+            let selected = records
+                .into_iter()
+                .filter(|record| attestations.contains_key(&record.directory_id))
+                .collect();
+            Ok((selected, attestations))
+        }
+    }
+}
+
+fn selection_error(message: String) -> i32 {
+    structured_error(
+        serde_json::json!({ "kind": "argument", "message": message }),
+        2,
+    )
+}
+
 pub(super) fn execute_prune(
     repo: Option<&str>,
     dry_run: bool,
     format: &str,
     verbose: bool,
+    selection: &PruneSelection,
     role: Role,
     context: &crate::cli::provider_context::ProviderContext,
 ) -> i32 {
@@ -231,6 +327,7 @@ pub(super) fn execute_prune(
         dry_run,
         format,
         verbose,
+        selection,
         &source,
         &api,
         &stderr_note,
@@ -275,7 +372,17 @@ pub(crate) fn execute_prune_with_source_verbose(
     api: &dyn crate::worktree::host::HostApi,
     progress: &dyn Fn(&str),
 ) -> i32 {
-    execute_prune_pass(repo, dry_run, format, verbose, source, api, progress, None)
+    execute_prune_pass(
+        repo,
+        dry_run,
+        format,
+        verbose,
+        &PruneSelection::All,
+        source,
+        api,
+        progress,
+        None,
+    )
 }
 
 /// The pass itself. The optional logger belongs to the caller: the ordinary
@@ -286,6 +393,7 @@ fn execute_prune_pass(
     dry_run: bool,
     format: &str,
     verbose: bool,
+    selection: &PruneSelection,
     source: &dyn IssueStateSource,
     api: &dyn crate::worktree::host::HostApi,
     progress: &dyn Fn(&str),
@@ -313,13 +421,48 @@ fn execute_prune_pass(
         None => None,
     };
 
-    let mut inventory = inventory::Pass::default();
+    if selection.is_selected() {
+        let Some(Scope::Resolved { identity, .. }) = explicit_scope.as_ref() else {
+            finish_run(&logger, &timing, "error", None);
+            return selection_error(
+                "a named worktree prune selection requires a resolved explicit --repo".to_owned(),
+            );
+        };
+        let records = match Storage::open_existing_read_only() {
+            Ok(Some(storage)) => match registry::load_records(&storage, Some(identity)) {
+                Ok(records) => records,
+                Err(error) => {
+                    finish_run(&logger, &timing, "error", None);
+                    return storage_error(&error);
+                }
+            },
+            Ok(None) => Vec::new(),
+            Err(message) => {
+                finish_run(&logger, &timing, "error", None);
+                return config_error(&message);
+            }
+        };
+        if let Err(message) = prepare_selection(records, selection) {
+            finish_run(&logger, &timing, "error", None);
+            return selection_error(message);
+        }
+    }
+
+    let mut inventory = if selection.is_selected() {
+        inventory::Pass::restricted()
+    } else {
+        inventory::Pass::default()
+    };
     let filter = explicit_scope.as_ref().map(|scope| match scope {
         Scope::Resolved { identity, .. } | Scope::Skipped { identity, .. } => identity.clone(),
     });
     let storage = match open_pass_storage(dry_run) {
         Ok(Some(storage)) => storage,
         Ok(None) => {
+            if let Err(message) = prepare_selection(Vec::new(), selection) {
+                finish_run(&logger, &timing, "error", None);
+                return selection_error(message);
+            }
             let aggregate = empty_aggregate(dry_run, &timing);
             finish_run(
                 &logger,
@@ -394,6 +537,10 @@ fn execute_prune_pass(
         }) {
             Ok(records) => records,
             Err(error) => {
+                if selection.is_selected() {
+                    finish_run(&logger, &timing, "error", None);
+                    return storage_error(&error);
+                }
                 outcomes.push(PruneRepoOutcome {
                     repo_identity: identity,
                     repo_path: Some(path.display().to_string()),
@@ -407,6 +554,13 @@ fn execute_prune_pass(
                 tally.set_stage(TallyStage::Complete);
                 progress(&tally.render(mode));
                 continue;
+            }
+        };
+        let (records, attestations) = match prepare_selection(records, selection) {
+            Ok(prepared) => prepared,
+            Err(message) => {
+                finish_run(&logger, &timing, "error", None);
+                return selection_error(message);
             }
         };
         let target = TargetResolver::new(&path, &identity);
@@ -450,9 +604,11 @@ fn execute_prune_pass(
                 &scan_snapshot,
                 skipped_reason.is_some(),
                 &timing,
+                &attestations,
             )
         };
-        if inventory_refresh_needed(dry_run, &worktree_summary.actions) {
+        if !selection.is_selected() && inventory_refresh_needed(dry_run, &worktree_summary.actions)
+        {
             let main =
                 crate::lifecycle::cleanup::target::resolve_main_checkout(&runner, &path, &identity);
             inventory.after_removal(measured_api, main.resolve(), &identity);

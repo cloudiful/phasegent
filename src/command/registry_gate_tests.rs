@@ -19,6 +19,7 @@ const EXPECTED_ORCHESTRATOR_ONLY: &[&str] = &[
     "worktree acquire",
     "worktree detach-legacy",
     "worktree prune",
+    "worktree relocate",
 ];
 
 const EXPECTED_WORKTREE_READ: &[&str] = &["worktree list", "worktree probe", "worktree status"];

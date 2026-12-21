@@ -63,7 +63,7 @@ pub use provider_args::{
 };
 pub use record_args::RecordCommand;
 pub(crate) use registry::Unavailable;
-pub use worktree_args::WorktreeCommand;
+pub use worktree_args::{PruneSelection, RetireLegacySelection, WorktreeCommand};
 
 #[derive(Debug)]
 pub struct Invocation {

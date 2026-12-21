@@ -992,6 +992,393 @@ pub fn detach_legacy_associations(
     Ok(actual)
 }
 
+pub struct DirectoryRelocation<'a> {
+    pub record: &'a DirectoryRecord,
+    pub new_directory_id: &'a str,
+}
+
+pub fn relocate_directory_records(
+    storage: &Storage,
+    old_identity: &str,
+    new_identity: &str,
+    new_checkout_path: &str,
+    moves: &[DirectoryRelocation<'_>],
+) -> Result<(), WorktreeError> {
+    if moves.is_empty() {
+        return Err(WorktreeError::new(
+            "argument",
+            "relocating registry metadata requires at least one directory",
+        ));
+    }
+    if old_identity.trim().is_empty()
+        || new_identity.trim().is_empty()
+        || new_checkout_path.trim().is_empty()
+    {
+        return Err(WorktreeError::new(
+            "argument",
+            "relocation requires old and new repository identities and a destination checkout path",
+        ));
+    }
+    if old_identity == new_identity {
+        return Err(WorktreeError::new(
+            "conflict",
+            "the old and new repository identities must differ",
+        ));
+    }
+    let mut old_ids = std::collections::BTreeSet::new();
+    let mut new_ids = std::collections::BTreeSet::new();
+    let mut paths = std::collections::BTreeSet::new();
+    for relocation in moves {
+        let record = relocation.record;
+        if record.repo_identity != old_identity
+            || record.directory_id.trim().is_empty()
+            || record.worktree_path.trim().is_empty()
+            || relocation.new_directory_id.trim().is_empty()
+        {
+            return Err(WorktreeError::new(
+                "conflict",
+                "a relocation entry does not match the source repository identity",
+            ));
+        }
+        if record.directory_id == relocation.new_directory_id {
+            return Err(WorktreeError::new(
+                "conflict",
+                "the deterministic relocated directory id must differ from the old id",
+            ));
+        }
+        if stable_directory_id(new_identity, &record.worktree_path) != relocation.new_directory_id {
+            return Err(WorktreeError::new(
+                "conflict",
+                "the relocated directory id is not deterministic for the destination identity",
+            ));
+        }
+        if !old_ids.insert(record.directory_id.as_str())
+            || !new_ids.insert(relocation.new_directory_id)
+            || !paths.insert(record.worktree_path.as_str())
+        {
+            return Err(WorktreeError::new(
+                "conflict",
+                "relocation entries must have unique old ids, new ids and paths",
+            ));
+        }
+    }
+    let transaction = rusqlite::Transaction::new_unchecked(
+        &storage.connection,
+        rusqlite::TransactionBehavior::Immediate,
+    )
+    .map_err(|error| WorktreeError::new("storage", format!("begin relocation: {error}")))?;
+    for relocation in moves {
+        verify_relocation_source(
+            &transaction,
+            old_identity,
+            new_identity,
+            relocation.record,
+            relocation.new_directory_id,
+        )?;
+        verify_relocation_collision(
+            &transaction,
+            relocation.record,
+            new_identity,
+            relocation.new_directory_id,
+        )?;
+    }
+    for relocation in moves {
+        let record = relocation.record;
+        let new_id = relocation.new_directory_id;
+        transaction
+            .execute(
+                "INSERT INTO worktree_directories \
+                    (directory_id, repo_identity, checkout_path, worktree_path, branch, created_at) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                rusqlite::params![
+                    new_id,
+                    new_identity,
+                    new_checkout_path,
+                    record.worktree_path,
+                    record.branch,
+                    record.created_at
+                ],
+            )
+            .map_err(|error| WorktreeError::new("storage", format!("insert relocated directory: {error}")))?;
+        let copied_tasks = transaction
+            .execute(
+                "INSERT INTO worktree_directory_tasks \
+                    (directory_id, task_id, issue, created_at) \
+                 SELECT ?1, task_id, issue, created_at \
+                   FROM worktree_directory_tasks WHERE directory_id = ?2",
+                rusqlite::params![new_id, record.directory_id],
+            )
+            .map_err(|error| {
+                WorktreeError::new("storage", format!("copy task associations: {error}"))
+            })?;
+        let copied_legacy = transaction
+            .execute(
+                "INSERT INTO worktree_directory_legacy_issues \
+                    (directory_id, issue, provider, project, external_id, created_at) \
+                 SELECT ?1, issue, provider, project, external_id, created_at \
+                   FROM worktree_directory_legacy_issues WHERE directory_id = ?2",
+                rusqlite::params![new_id, record.directory_id],
+            )
+            .map_err(|error| {
+                WorktreeError::new("storage", format!("copy legacy associations: {error}"))
+            })?;
+        let copied_sessions = transaction
+            .execute(
+                "INSERT INTO worktree_directory_sessions (directory_id, session, created_at) \
+                 SELECT ?1, session, created_at \
+                   FROM worktree_directory_sessions WHERE directory_id = ?2",
+                rusqlite::params![new_id, record.directory_id],
+            )
+            .map_err(|error| {
+                WorktreeError::new("storage", format!("copy directory sessions: {error}"))
+            })?;
+        if copied_tasks != record.tasks.len()
+            || copied_legacy != record.legacy_issues.len()
+            || copied_sessions != record.sessions.len()
+        {
+            return Err(WorktreeError::new(
+                "conflict",
+                "directory associations changed before relocation could copy them",
+            ));
+        }
+        for table in [
+            "worktree_directory_tasks",
+            "worktree_directory_legacy_issues",
+            "worktree_directory_sessions",
+        ] {
+            transaction
+                .execute(
+                    &format!("DELETE FROM {table} WHERE directory_id = ?1"),
+                    rusqlite::params![record.directory_id],
+                )
+                .map_err(|error| {
+                    WorktreeError::new("storage", format!("delete old associations: {error}"))
+                })?;
+        }
+        let removed = transaction
+            .execute(
+                "DELETE FROM worktree_directories \
+                  WHERE directory_id = ?1 AND repo_identity = ?2 AND worktree_path = ?3",
+                rusqlite::params![record.directory_id, old_identity, record.worktree_path],
+            )
+            .map_err(|error| {
+                WorktreeError::new("storage", format!("delete old directory: {error}"))
+            })?;
+        if removed != 1 {
+            return Err(WorktreeError::new(
+                "conflict",
+                "the directory changed before its relocation row could be replaced",
+            ));
+        }
+    }
+    transaction
+        .commit()
+        .map_err(|error| WorktreeError::new("storage", format!("commit relocation: {error}")))?;
+    Ok(())
+}
+
+fn verify_relocation_source(
+    transaction: &rusqlite::Transaction<'_>,
+    old_identity: &str,
+    new_identity: &str,
+    expected: &DirectoryRecord,
+    new_directory_id: &str,
+) -> Result<(), WorktreeError> {
+    let row: Option<(String, String, String, String, i64)> = transaction
+        .query_row(
+            "SELECT repo_identity, checkout_path, worktree_path, branch, created_at \
+               FROM worktree_directories WHERE directory_id = ?1",
+            rusqlite::params![expected.directory_id],
+            |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                ))
+            },
+        )
+        .optional()
+        .map_err(|error| {
+            WorktreeError::new("storage", format!("read relocation source: {error}"))
+        })?;
+    let Some((repo_identity, checkout_path, worktree_path, branch, created_at)) = row else {
+        return Err(WorktreeError::new(
+            "conflict",
+            "a selected directory registration no longer exists",
+        ));
+    };
+    if repo_identity != old_identity
+        || checkout_path != expected.checkout_path
+        || worktree_path != expected.worktree_path
+        || branch != expected.branch
+        || created_at != expected.created_at
+    {
+        return Err(WorktreeError::new(
+            "conflict",
+            "a selected directory registration changed before the relocation transaction",
+        ));
+    }
+    if stable_directory_id(new_identity, &worktree_path) != new_directory_id
+        || new_directory_id == expected.directory_id
+    {
+        return Err(WorktreeError::new(
+            "conflict",
+            "the deterministic relocated directory id no longer matches the transaction source",
+        ));
+    }
+    let mut task_statement = transaction
+        .prepare(
+            "SELECT task_id, issue FROM worktree_directory_tasks \
+              WHERE directory_id = ?1 ORDER BY task_id, issue",
+        )
+        .map_err(|error| {
+            WorktreeError::new("storage", format!("read task associations: {error}"))
+        })?;
+    let actual_tasks: Vec<(i64, u64)> = task_statement
+        .query_map(rusqlite::params![expected.directory_id], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                i64::max(row.get::<_, i64>(1)?, 0) as u64,
+            ))
+        })
+        .map_err(|error| WorktreeError::new("storage", format!("read task associations: {error}")))?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| {
+            WorktreeError::new("storage", format!("decode task associations: {error}"))
+        })?;
+    let mut expected_tasks: Vec<(i64, u64)> = expected
+        .tasks
+        .iter()
+        .map(|task| (task.task_id, task.issue))
+        .collect();
+    expected_tasks.sort_unstable();
+    if actual_tasks != expected_tasks {
+        return Err(WorktreeError::new(
+            "conflict",
+            "durable task associations changed before the relocation transaction",
+        ));
+    }
+    let mut legacy_statement = transaction
+        .prepare(
+            "SELECT issue, provider, project, external_id \
+               FROM worktree_directory_legacy_issues \
+              WHERE directory_id = ?1 ORDER BY issue, provider, project, external_id",
+        )
+        .map_err(|error| {
+            WorktreeError::new("storage", format!("read legacy associations: {error}"))
+        })?;
+    let actual_legacy: Vec<(u64, String, String, u64)> = legacy_statement
+        .query_map(rusqlite::params![expected.directory_id], |row| {
+            Ok((
+                i64::max(row.get::<_, i64>(0)?, 0) as u64,
+                row.get(1)?,
+                row.get(2)?,
+                i64::max(row.get::<_, i64>(3)?, 0) as u64,
+            ))
+        })
+        .map_err(|error| {
+            WorktreeError::new("storage", format!("read legacy associations: {error}"))
+        })?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| {
+            WorktreeError::new("storage", format!("decode legacy associations: {error}"))
+        })?;
+    let mut expected_legacy: Vec<(u64, String, String, u64)> = expected
+        .legacy_issues
+        .iter()
+        .map(|issue| {
+            (
+                issue.issue,
+                issue.provider.clone(),
+                issue.project.clone(),
+                issue.external_id,
+            )
+        })
+        .collect();
+    expected_legacy.sort();
+    if actual_legacy != expected_legacy {
+        return Err(WorktreeError::new(
+            "conflict",
+            "legacy associations changed before the relocation transaction",
+        ));
+    }
+    let mut session_statement = transaction
+        .prepare(
+            "SELECT session FROM worktree_directory_sessions \
+              WHERE directory_id = ?1 ORDER BY session",
+        )
+        .map_err(|error| {
+            WorktreeError::new("storage", format!("read directory sessions: {error}"))
+        })?;
+    let actual_sessions: Vec<String> = session_statement
+        .query_map(rusqlite::params![expected.directory_id], |row| row.get(0))
+        .map_err(|error| {
+            WorktreeError::new("storage", format!("read directory sessions: {error}"))
+        })?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| {
+            WorktreeError::new("storage", format!("decode directory sessions: {error}"))
+        })?;
+    let mut expected_sessions = expected.sessions.clone();
+    expected_sessions.sort();
+    if actual_sessions != expected_sessions {
+        return Err(WorktreeError::new(
+            "conflict",
+            "directory sessions changed before the relocation transaction",
+        ));
+    }
+    Ok(())
+}
+
+fn verify_relocation_collision(
+    transaction: &rusqlite::Transaction<'_>,
+    expected: &DirectoryRecord,
+    new_identity: &str,
+    new_directory_id: &str,
+) -> Result<(), WorktreeError> {
+    let mut statement = transaction
+        .prepare("SELECT directory_id, repo_identity, worktree_path FROM worktree_directories")
+        .map_err(|error| {
+            WorktreeError::new("storage", format!("read relocation collisions: {error}"))
+        })?;
+    let rows: Vec<(String, String, String)> = statement
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+        .map_err(|error| {
+            WorktreeError::new("storage", format!("read relocation collisions: {error}"))
+        })?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| {
+            WorktreeError::new("storage", format!("decode relocation collisions: {error}"))
+        })?;
+    for (directory_id, repo_identity, worktree_path) in rows {
+        if directory_id == expected.directory_id {
+            continue;
+        }
+        if directory_id == new_directory_id {
+            return Err(WorktreeError::new(
+                "conflict",
+                "the deterministic relocated directory id collides with an existing registration",
+            ));
+        }
+        if repo_identity == new_identity && worktree_path == expected.worktree_path {
+            return Err(WorktreeError::new(
+                "conflict",
+                "the destination repository already registers this worktree path",
+            ));
+        }
+        if super::canonical_or_self(Path::new(&worktree_path)) == Path::new(&expected.worktree_path)
+        {
+            return Err(WorktreeError::new(
+                "conflict",
+                "the registered worktree path collides with another directory registration",
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// Every recorded repository identity, in deterministic order.
 pub fn repo_identities(storage: &Storage) -> Result<Vec<String>, WorktreeError> {
     let mut identities = Vec::new();
@@ -1145,4 +1532,172 @@ fn validate_new(new: &NewDirectory<'_>) -> Result<(), WorktreeError> {
 
 pub(crate) fn verified_repo_key(identity: &str) -> Option<String> {
     super::scope::verified_repo_key_for_identity(identity)
+}
+
+pub struct ForgejoDirectoryRebind<'a> {
+    pub record: &'a DirectoryRecord,
+    pub new_keys: &'a BTreeMap<i64, crate::task_identity::TaskKey>,
+}
+
+pub fn rebind_forgejo_directory_tasks<F>(
+    storage: &Storage,
+    repo_identity: &str,
+    repo_key: &str,
+    now: i64,
+    rebinds: &[ForgejoDirectoryRebind<'_>],
+    verify_before_write: F,
+) -> Result<(), WorktreeError>
+where
+    F: FnOnce() -> Result<(), WorktreeError>,
+{
+    if rebinds.is_empty() {
+        return Err(WorktreeError::new(
+            "argument",
+            "rebinding Forgejo task associations requires at least one directory",
+        ));
+    }
+    if repo_identity.trim().is_empty() || repo_key.trim().is_empty() {
+        return Err(WorktreeError::new(
+            "argument",
+            "rebinding Forgejo task associations requires a repository identity and membership key",
+        ));
+    }
+    let mut directory_ids = std::collections::BTreeSet::new();
+    for rebind in rebinds {
+        let record = rebind.record;
+        if record.repo_identity != repo_identity || record.directory_id.trim().is_empty() {
+            return Err(WorktreeError::new(
+                "conflict",
+                "a Forgejo task rebind entry does not match the current repository identity",
+            ));
+        }
+        if !directory_ids.insert(record.directory_id.as_str()) {
+            return Err(WorktreeError::new(
+                "conflict",
+                "Forgejo task rebind entries must have unique directory IDs",
+            ));
+        }
+        if !record.legacy_issues.is_empty() || record.tasks.is_empty() {
+            return Err(WorktreeError::new(
+                "conflict",
+                "a Forgejo task rebind requires durable task associations without legacy associations",
+            ));
+        }
+        if rebind.new_keys.len() != record.tasks.len() {
+            return Err(WorktreeError::new(
+                "conflict",
+                "a Forgejo task rebind must map every selected durable task exactly once",
+            ));
+        }
+        for task in &record.tasks {
+            if task.task_id <= 0 || !rebind.new_keys.contains_key(&task.task_id) {
+                return Err(WorktreeError::new(
+                    "conflict",
+                    "a Forgejo task rebind is missing a selected durable task mapping",
+                ));
+            }
+        }
+    }
+    let transaction = rusqlite::Transaction::new_unchecked(
+        &storage.connection,
+        rusqlite::TransactionBehavior::Immediate,
+    )
+    .map_err(|error| WorktreeError::new("storage", format!("begin task rebind: {error}")))?;
+    let current = read_registry(&transaction, Some(repo_identity))?;
+    for rebind in rebinds {
+        let expected = rebind.record;
+        let Some(actual) = current
+            .iter()
+            .find(|record| record.directory_id == expected.directory_id)
+        else {
+            return Err(WorktreeError::new(
+                "conflict",
+                "a selected directory registration no longer exists",
+            ));
+        };
+        if actual != expected {
+            return Err(WorktreeError::new(
+                "conflict",
+                "a selected directory registration or its associations changed before the Forgejo task rebind transaction",
+            ));
+        }
+    }
+    verify_before_write()?;
+    for rebind in rebinds {
+        let record = rebind.record;
+        for task in &record.tasks {
+            let old_binding =
+                crate::task_identity::binding_for_task_id_on(&transaction, task.task_id)
+                    .map_err(|error| WorktreeError::new("storage", error))?
+                    .ok_or_else(|| {
+                        WorktreeError::new(
+                            "conflict",
+                            "a selected directory task binding no longer exists",
+                        )
+                    })?;
+            let old_key = old_binding.key();
+            if task.provider.as_deref() != Some(old_key.provider())
+                || task.instance.as_deref() != Some(old_key.instance())
+                || task.project.as_deref() != Some(old_key.project())
+                || task.external_id.as_deref() != Some(old_key.external_id())
+                || old_key.external_number() != Some(task.issue)
+            {
+                return Err(WorktreeError::new(
+                    "conflict",
+                    "a selected directory task association does not match its durable binding",
+                ));
+            }
+            let new_key = rebind.new_keys.get(&task.task_id).ok_or_else(|| {
+                WorktreeError::new(
+                    "conflict",
+                    "a selected durable task mapping disappeared before the rebind",
+                )
+            })?;
+            if new_key == old_key {
+                return Err(WorktreeError::new(
+                    "conflict",
+                    "a Forgejo task rebind target must differ from the old binding",
+                ));
+            }
+            let new_binding = crate::task_identity::ensure_binding_with(&transaction, new_key, now)
+                .map_err(|error| WorktreeError::new("storage", error))?;
+            if new_binding.key() != new_key {
+                return Err(WorktreeError::new(
+                    "storage",
+                    "the rebound durable task binding is not canonical",
+                ));
+            }
+            crate::task_identity::add_repo_membership_with(
+                &transaction,
+                repo_key,
+                new_binding.task_id(),
+                now,
+            )
+            .map_err(|error| WorktreeError::new("storage", error))?;
+            let updated = transaction
+                .execute(
+                    "UPDATE worktree_directory_tasks SET task_id = ?1 \
+                      WHERE directory_id = ?2 AND task_id = ?3 AND issue = ?4",
+                    rusqlite::params![
+                        new_binding.task_id(),
+                        record.directory_id,
+                        task.task_id,
+                        task.issue as i64
+                    ],
+                )
+                .map_err(|error| {
+                    WorktreeError::new("storage", format!("update task association: {error}"))
+                })?;
+            if updated != 1 {
+                return Err(WorktreeError::new(
+                    "conflict",
+                    "a selected directory task association changed before it could be rebound",
+                ));
+            }
+        }
+    }
+    transaction
+        .commit()
+        .map_err(|error| WorktreeError::new("storage", format!("commit task rebind: {error}")))?;
+    Ok(())
 }

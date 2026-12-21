@@ -13,15 +13,26 @@ pub(super) struct Pass {
     attempted: HashSet<String>,
     refreshed: u64,
     failures: u64,
+    restricted: bool,
 }
 
 impl Pass {
+    pub(super) fn restricted() -> Self {
+        Self {
+            restricted: true,
+            ..Self::default()
+        }
+    }
+
     pub(super) fn after_removal(
         &mut self,
         api: &dyn HostApi,
         main: Result<&Path, &str>,
         identity: &str,
     ) {
+        if self.restricted {
+            return;
+        }
         let Ok(main) = main else {
             self.failures += 1;
             return;
@@ -42,6 +53,9 @@ impl Pass {
         dry: bool,
         mut counts: RunCounts,
     ) -> RunCounts {
+        if self.restricted {
+            return counts;
+        }
         counts.inventory_refreshed = self.refreshed;
         counts.inventory_failures = self.failures;
         if let Some(host) = api.inventory()
