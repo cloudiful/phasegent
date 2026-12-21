@@ -45,7 +45,7 @@ pub(crate) fn resolve_main_checkout(
     if identity.is_empty() {
         return MoveTarget::Unavailable("the repository identity could not be resolved".to_owned());
     }
-    let listing = match runner.run(&["worktree", "list", "--porcelain"], repo_path) {
+    let listing = match runner.run_path(&["worktree", "list", "--porcelain"], repo_path) {
         Ok(listing) if listing.status == 0 => listing.stdout,
         Ok(listing) => {
             return MoveTarget::Unavailable(format!(
