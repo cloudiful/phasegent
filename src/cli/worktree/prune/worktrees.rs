@@ -896,7 +896,7 @@ fn apply_candidate(
                             );
                         } else {
                             let family = timing.measure_stage(timing::FAMILY_MOVE, || {
-                                sessions::finalize_family_with(
+                                sessions::finalize_family_with_post_verify(
                                     api,
                                     CleanupMode::Prune,
                                     scope.target,
@@ -904,6 +904,7 @@ fn apply_candidate(
                                     &associated,
                                     None,
                                     confirmation,
+                                    true,
                                 )
                             });
                             match family {
@@ -1158,7 +1159,7 @@ fn dry_run_message(sessions: usize) -> String {
 fn recheck(
     storage: &Storage,
     runner: &dyn WorktreeRunner,
-    api: &dyn HostApi,
+    _api: &dyn HostApi,
     scope: &PruneScope<'_>,
     source: &dyn IssueStateSource,
     candidate: &DirectoryCandidate,
@@ -1195,15 +1196,8 @@ fn recheck(
             )
         })?;
     source.invalidate(scope.repo_path, &fresh_record.issue_numbers());
-    let classified = classify(
-        runner,
-        api,
-        &fresh_scope,
-        source,
-        fresh_record,
-        &std::cell::OnceCell::new(),
-        attestations,
-    );
+    let classified =
+        classify_local_closure(runner, &fresh_scope, source, fresh_record, attestations);
     if let PruneDisposition::Removable = classified.disposition {
         Ok((associated_sessions(&classified), classified.cache))
     } else {
