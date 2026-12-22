@@ -216,6 +216,16 @@ fn prepare_selection(
 ) -> Result<(Vec<registry::DirectoryRecord>, LegacyAttestations), String> {
     match selection {
         PruneSelection::All => Ok((records, LegacyAttestations::new())),
+        PruneSelection::AbsentOnly => Ok((
+            records
+                .into_iter()
+                .filter(|record| {
+                    crate::worktree::probe::path_absent(Path::new(&record.worktree_path))
+                        == Ok(true)
+                })
+                .collect(),
+            LegacyAttestations::new(),
+        )),
         PruneSelection::Directories(ids) => {
             let mut unique: BTreeSet<&str> = BTreeSet::new();
             for id in ids {
@@ -448,7 +458,7 @@ fn execute_prune_pass(
         }
     }
 
-    let mut inventory = if selection.is_selected() {
+    let mut inventory = if selection.is_selected() || selection.is_absent_only() {
         inventory::Pass::restricted()
     } else {
         inventory::Pass::default()
@@ -602,12 +612,14 @@ fn execute_prune_pass(
                 confirmation,
                 &stages,
                 &scan_snapshot,
-                skipped_reason.is_some(),
+                skipped_reason.is_some() || selection.is_absent_only(),
                 &timing,
                 &attestations,
             )
         };
-        if !selection.is_selected() && inventory_refresh_needed(dry_run, &worktree_summary.actions)
+        if !selection.is_selected()
+            && !selection.is_absent_only()
+            && inventory_refresh_needed(dry_run, &worktree_summary.actions)
         {
             let main =
                 crate::lifecycle::cleanup::target::resolve_main_checkout(&runner, &path, &identity);

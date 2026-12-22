@@ -292,10 +292,30 @@ impl OpenCodeApi for ProcessOpenCodeApi {
             ));
         }
         let projects = self.get("project.list", &[])?;
-        let Some(id) = super::parse::project_for_directory(&projects, main_checkout)? else {
-            return Ok(());
-        };
-        self.refresh(&id)
+        let (ids, ambiguous) = super::parse::projects_for_directory(&projects, main_checkout)?;
+        let mut errors: Vec<String> = Vec::new();
+        if ambiguous {
+            let safe_path: String = main_checkout
+                .to_string_lossy()
+                .chars()
+                .filter(|character| !character.is_control())
+                .collect();
+            errors.push(format!(
+                "ambiguous project mapping for main checkout {safe_path}; repeated project id was not refreshed"
+            ));
+        }
+        for id in &ids {
+            if let Err(error) = self.refresh(id) {
+                errors.push(error.message);
+            }
+        }
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(ApiError::plain(&crate::worktree::bounded(
+                &errors.join("; "),
+            )))
+        }
     }
 
     fn active_sessions(&self) -> Result<Vec<String>, ApiError> {

@@ -44,11 +44,16 @@ pub enum PruneSelection {
     All,
     Directories(Vec<String>),
     RetireLegacy(Vec<RetireLegacySelection>),
+    AbsentOnly,
 }
 
 impl PruneSelection {
     pub fn is_selected(&self) -> bool {
-        !matches!(self, Self::All)
+        matches!(self, Self::Directories(_) | Self::RetireLegacy(_))
+    }
+
+    pub fn is_absent_only(&self) -> bool {
+        matches!(self, Self::AbsentOnly)
     }
 }
 

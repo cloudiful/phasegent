@@ -394,6 +394,7 @@ fn parse_prune(args: &[String]) -> Result<Command, String> {
             "--dry-run",
             "--json",
             "--verbose",
+            "--absent-only",
         ],
         "worktree prune",
     )?;
@@ -402,6 +403,16 @@ fn parse_prune(args: &[String]) -> Result<Command, String> {
         .filter(|value| !value.is_empty());
     let directory_ids = repeated_option_values(args, "--directory-id");
     let retire_raw = repeated_option_values(args, "--retire-legacy");
+    let absent_only = has_flag(args, "--absent-only");
+    if absent_only && repo.is_some() {
+        return Err("worktree prune --absent-only and --repo are mutually exclusive".to_owned());
+    }
+    if absent_only && (!directory_ids.is_empty() || !retire_raw.is_empty()) {
+        return Err(
+            "worktree prune --absent-only and --directory-id/--retire-legacy are mutually exclusive"
+                .to_owned(),
+        );
+    }
     if repo.is_none() && (!directory_ids.is_empty() || !retire_raw.is_empty()) {
         return Err(
             "worktree prune --directory-id and --retire-legacy require an explicit --repo"
@@ -445,6 +456,8 @@ fn parse_prune(args: &[String]) -> Result<Command, String> {
             entries.push(entry);
         }
         PruneSelection::RetireLegacy(entries)
+    } else if absent_only {
+        PruneSelection::AbsentOnly
     } else {
         PruneSelection::All
     };
