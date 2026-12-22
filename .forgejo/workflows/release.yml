@@ -22,7 +22,6 @@ jobs:
           RELEASE_TOKEN: ${{ github.token }}
         with:
           mode: verify
-          binary: phasegent
           publish: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
 
   verify-bundles:
@@ -250,7 +249,6 @@ jobs:
         id: prepare
         with:
           mode: prepare
-          binary: phasegent
           publish: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
 
       - uses: https://code.forgejo.org/forgejo/download-artifact@v7
@@ -264,7 +262,6 @@ jobs:
           RELEASE_TOKEN: ${{ github.token }}
         with:
           mode: aggregate
-          binary: phasegent
           directory: ${{ steps.prepare.outputs.path }}
           publish: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
 
@@ -277,7 +274,6 @@ jobs:
         id: prepare
         with:
           mode: prepare
-          binary: phasegent
           publish: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
 
       - uses: https://code.forgejo.org/forgejo/download-artifact@v7
@@ -292,8 +288,6 @@ jobs:
           GH_RELEASE_PRIVATE_KEY: ${{ secrets.GH_RELEASE_PRIVATE_KEY }}
         with:
           mode: github
-          github_repository: cloudiful/phasegent
-          binary: phasegent
           directory: ${{ steps.prepare.outputs.path }}
           publish: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
 
@@ -303,9 +297,6 @@ jobs:
     with:
       publish: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
       release_manifest: *release_manifest
-      github_repository: cloudiful/phasegent
-      binary: phasegent
-      homebrew_formula: phasegent
     secrets:
       GH_RELEASE_APP_ID: ${{ secrets.GH_RELEASE_APP_ID }}
       GH_RELEASE_PRIVATE_KEY: ${{ secrets.GH_RELEASE_PRIVATE_KEY }}
