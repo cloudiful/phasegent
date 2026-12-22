@@ -370,6 +370,13 @@ pub(super) fn run_sync_scopes(
             SyncCandidate::Task(task) => (task.issue, 0u8, task.task_id),
             SyncCandidate::Legacy(issue) => (*issue, 1u8, 0),
         });
+        let candidate_total = candidates.len();
+        let mut candidates_read = 0usize;
+        if all && candidate_total > 0 {
+            crate::output::progress::stage(&format!(
+                "issue sync: reading issues 0/{candidate_total}"
+            ));
+        }
         let mut pending = candidates.into_iter();
         let outcome: Result<(), PhasegentError> = std::thread::scope(|threads| {
             let mut in_flight: std::collections::VecDeque<(SyncCandidate<'_>, ReadSlot<'_>)> =
@@ -444,6 +451,12 @@ pub(super) fn run_sync_scopes(
                         Err(payload) => std::panic::resume_unwind(payload),
                     },
                 };
+                candidates_read += 1;
+                if all {
+                    crate::output::progress::stage(&format!(
+                        "issue sync: reading issues {candidates_read}/{candidate_total}"
+                    ));
+                }
                 let summary = match read {
                     Ok(summary) => {
                         report.checked += 1;
@@ -455,11 +468,18 @@ pub(super) fn run_sync_scopes(
                         continue;
                     }
                     Err(error) => {
-                        if all && let Some(status) = repository_redirect_status(&error) {
+                        if all && let Some((operation, status, redirect)) = repository_skip(&error)
+                        {
                             let reported_provider = candidate_provider(task, candidate_scope);
-                            let reason = crate::worktree::bounded(&format!(
-                                "repository get returned HTTP {status} redirect; skipped in --all mode"
-                            ));
+                            let reason = crate::worktree::bounded(&if redirect {
+                                format!(
+                                    "{operation} returned HTTP {status} redirect; skipped in --all mode"
+                                )
+                            } else {
+                                format!(
+                                    "{operation} returned HTTP {status} not found; skipped in --all mode"
+                                )
+                            });
                             let dedup_key = (
                                 scope.repo_identity.clone(),
                                 issue,
@@ -575,11 +595,21 @@ fn canonical_key(path: &str) -> String {
         .into_owned()
 }
 
-fn repository_redirect_status(error: &PhasegentError) -> Option<u16> {
+fn repository_skip(error: &PhasegentError) -> Option<(&'static str, u16, bool)> {
     match error {
         PhasegentError::Http {
             operation, status, ..
-        } if operation == "repository get" && matches!(*status, 301 | 308) => Some(*status),
+        } if operation == "repository get" && matches!(*status, 301 | 308) => {
+            Some(("repository get", *status, true))
+        }
+        PhasegentError::Http {
+            operation, status, ..
+        } if *status == 404 && operation == "repository get" => {
+            Some(("repository get", *status, false))
+        }
+        PhasegentError::Http {
+            operation, status, ..
+        } if *status == 404 && operation == "project get" => Some(("project get", *status, false)),
         _ => None,
     }
 }

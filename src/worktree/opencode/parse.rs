@@ -20,13 +20,26 @@ use super::api::{ApiError, LocatedSession, SessionPage};
 pub(super) fn project_for_directory(
     body: &str,
     directory: &std::path::Path,
-) -> Result<String, ApiError> {
+) -> Result<Option<String>, ApiError> {
     let target = crate::worktree::canonical_or_self(directory);
-    projects(body)?
+    let matches: Vec<Project> = projects(body)?
         .into_iter()
-        .find(|p| p.canonical == target && p.unique)
-        .map(|p| p.id)
-        .ok_or_else(|| ApiError::plain("no unique project matches the verified main checkout"))
+        .filter(|p| p.canonical == target)
+        .collect();
+    match matches.len() {
+        0 => Ok(None),
+        1 if matches[0].unique => Ok(Some(matches[0].id.clone())),
+        _ => {
+            let safe_path: String = target
+                .to_string_lossy()
+                .chars()
+                .filter(|character| !character.is_control())
+                .collect();
+            Err(ApiError::plain(&crate::worktree::bounded(&format!(
+                "ambiguous project mapping for main checkout {safe_path}; worktree inventory refresh not attempted"
+            ))))
+        }
+    }
 }
 
 #[derive(serde::Deserialize)]

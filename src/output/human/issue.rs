@@ -193,6 +193,17 @@ pub(crate) fn render_sync(value: &Value, context: &OutputContext) -> String {
                 }
                 return "repository redirect".to_owned();
             }
+            if lowered.contains("http 404")
+                && (lowered.contains("repository get") || lowered.contains("project get"))
+            {
+                let operation = reason
+                    .split(" returned")
+                    .next()
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+                    .unwrap_or("repository get");
+                return format!("{operation} not found (HTTP 404)");
+            }
             if lowered.contains("credential") || lowered.contains("not configured") {
                 return "missing provider credentials".to_owned();
             }
@@ -219,6 +230,7 @@ pub(crate) fn render_sync(value: &Value, context: &OutputContext) -> String {
             let lowered = reason.to_ascii_lowercase();
             !lowered.contains("unscoped legacy")
                 && (lowered.contains("redirect")
+                    || lowered.contains("http 404")
                     || lowered.contains("credential")
                     || lowered.contains("not configured")
                     || lowered.contains("could not resolve")

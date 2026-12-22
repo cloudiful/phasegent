@@ -292,7 +292,9 @@ impl OpenCodeApi for ProcessOpenCodeApi {
             ));
         }
         let projects = self.get("project.list", &[])?;
-        let id = super::parse::project_for_directory(&projects, main_checkout)?;
+        let Some(id) = super::parse::project_for_directory(&projects, main_checkout)? else {
+            return Ok(());
+        };
         self.refresh(&id)
     }
 
