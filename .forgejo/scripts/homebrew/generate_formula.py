@@ -12,16 +12,30 @@ HEX_PATTERN = re.compile(r"[a-f0-9]{64}")
 FORMULA_PATTERN = re.compile(
     r'^([ \t]*)url "https://github\.com/cloudiful/phasegent/releases/download/'
     r'(v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*))/'
-    r'phasegent-\2-(aarch64-apple-darwin|x86_64-unknown-linux-musl)"'
+    r'phasegent-\2-(aarch64-apple-darwin|x86_64-unknown-linux-musl)(\.tar\.zst)?"'
     r'(\r?\n)([ \t]*)sha256 "([a-f0-9]{64})"(\r?)$',
     re.MULTILINE,
 )
+INSTALL_PATTERN = re.compile(
+    r'^([ \t]*)bin\.install '
+    r'(?:Dir\["phasegent-\*"\]\.first => "phasegent"|"phasegent")([ \t]*\r?)$',
+    re.MULTILINE,
+)
+INSTALL_RAW = 'bin.install Dir["phasegent-*"].first => "phasegent"'
+INSTALL_ARCHIVE = 'bin.install "phasegent"'
 ASSET_SUFFIXES = (
     "x86_64-unknown-linux-musl",
     "aarch64-apple-darwin",
     "x86_64-pc-windows-msvc.exe",
     "x86_64-pc-windows-msvc.msi",
 )
+ARCHIVE_ASSET_SUFFIXES = (
+    "x86_64-unknown-linux-musl.tar.zst",
+    "aarch64-apple-darwin.tar.zst",
+    "x86_64-pc-windows-msvc.tar.zst",
+    "x86_64-pc-windows-msvc.msi",
+)
+ARCHIVE_SUFFIX = ".tar.zst"
 FORMULA_SUFFIXES = ("aarch64-apple-darwin", "x86_64-unknown-linux-musl")
 ARTIFACT_BYTES = 512 * 1024 * 1024
 CHECKSUM_BYTES = 1024 * 1024
@@ -93,8 +107,24 @@ def validate_release(release, tag):
     assets = release.get("assets")
     if not isinstance(assets, list) or len(assets) != len(ASSET_SUFFIXES) + 1:
         fail("Unexpected GitHub release assets")
+    names = []
+    for asset in assets:
+        if not isinstance(asset, dict) or not isinstance(asset.get("name"), str):
+            fail("Invalid release asset")
+        names.append(asset["name"])
+    formula_names = {
+        f"phasegent-{tag}-{suffix}" for suffix in FORMULA_SUFFIXES
+    }
+    archive_formula_names = {
+        f"phasegent-{tag}-{suffix}{ARCHIVE_SUFFIX}" for suffix in FORMULA_SUFFIXES
+    }
+    present = set(names)
+    if present & formula_names and present & archive_formula_names:
+        fail("Unexpected GitHub release assets")
+    archive = bool(present & archive_formula_names)
+    suffixes = ARCHIVE_ASSET_SUFFIXES if archive else ASSET_SUFFIXES
     expected = {}
-    for suffix in ASSET_SUFFIXES:
+    for suffix in suffixes:
         expected[f"phasegent-{tag}-{suffix}"] = ARTIFACT_BYTES
     expected["SHA256SUMS"] = CHECKSUM_BYTES
     found = {}
@@ -118,7 +148,7 @@ def validate_release(release, tag):
         found[name] = asset
     if set(found) != set(expected):
         fail("Missing release asset")
-    return found
+    return found, archive
 
 
 def validate_cargo(cargo, version):
@@ -180,14 +210,16 @@ def validate_tap(tap):
     return formula_path
 
 
-def update_formula(text, tag, hashes, overwrite):
+def update_formula(text, tag, hashes, overwrite, archive=False):
     matches = list(FORMULA_PATTERN.finditer(text))
     counts = {suffix: 0 for suffix in FORMULA_SUFFIXES}
+    kinds = set()
     for match in matches:
         suffix = match.group(3)
+        kinds.add(match.group(4) is not None)
         if suffix in counts:
             counts[suffix] += 1
-    if any(counts[suffix] != 1 for suffix in FORMULA_SUFFIXES):
+    if any(counts[suffix] != 1 for suffix in FORMULA_SUFFIXES) or len(kinds) != 1:
         fail("Invalid phasegent formula")
     previous = matches[0].group(2)
     if any(match.group(2) != previous for match in matches):
@@ -198,16 +230,35 @@ def update_formula(text, tag, hashes, overwrite):
     if version_parts(tag) < version_parts(previous):
         fail("Refusing to downgrade Homebrew formula")
     same_version = version_parts(tag) == version_parts(previous)
+    existing_archive = kinds.pop()
+    install_matches = list(INSTALL_PATTERN.finditer(text))
+    if len(install_matches) != 1:
+        fail("Invalid phasegent formula")
+    install_match = install_matches[0]
+    install_is_archive = text[install_match.start():install_match.end()].strip() == INSTALL_ARCHIVE
+    if install_is_archive != existing_archive:
+        fail("Invalid phasegent formula")
+    migrate_install = install_is_archive != archive
     result = text
+    if migrate_install:
+        new_install = INSTALL_ARCHIVE if archive else INSTALL_RAW
+        replacement = f"{install_match.group(1)}{new_install}{install_match.group(2)}"
+        result = (
+            result[:install_match.start()] + replacement + result[install_match.end():]
+        )
+        matches = list(FORMULA_PATTERN.finditer(result))
     for match in sorted(matches, key=lambda item: item.start(), reverse=True):
         suffix = match.group(3)
         new_hash = hashes[suffix]
-        if same_version and match.group(6) != new_hash and not overwrite:
+        if same_version and not overwrite and (
+            match.group(7) != new_hash or migrate_install
+        ):
             fail("Conflicting phasegent formula checksum; overwrite_release disabled")
+        suffix = suffix + ARCHIVE_SUFFIX if archive else suffix
         url = f"https://github.com/cloudiful/phasegent/releases/download/{tag}/phasegent-{tag}-{suffix}"
         replacement = (
-            f'{match.group(1)}url "{url}"{match.group(4)}'
-            f'{match.group(5)}sha256 "{new_hash}"{match.group(7)}'
+            f'{match.group(1)}url "{url}"{match.group(5)}'
+            f'{match.group(6)}sha256 "{new_hash}"{match.group(8)}'
         )
         result = result[:match.start()] + replacement + result[match.end():]
     return result
@@ -222,15 +273,17 @@ def main():
         fail("Invalid overwrite_release")
     overwrite = overwrite_value == "true"
     release = read_release(args.release_json)
-    assets = validate_release(release, tag)
+    assets, archive = validate_release(release, tag)
     validate_sources(release, tag)
     hashes = {
-        suffix: assets[f"phasegent-{tag}-{suffix}"]["digest"][7:]
+        suffix: assets[
+            f"phasegent-{tag}-{suffix}{ARCHIVE_SUFFIX if archive else ''}"
+        ]["digest"][7:]
         for suffix in FORMULA_SUFFIXES
     }
     formula_path = validate_tap(args.tap)
     text = read_text(formula_path, FORMULA_BYTES, "phasegent formula")
-    updated = update_formula(text, tag, hashes, overwrite)
+    updated = update_formula(text, tag, hashes, overwrite, archive)
     Path(formula_path).write_bytes(updated.encode("utf-8"))
 
 
