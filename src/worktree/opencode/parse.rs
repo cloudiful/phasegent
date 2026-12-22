@@ -17,29 +17,24 @@ use serde_json::Value;
 
 use super::api::{ApiError, LocatedSession, SessionPage};
 
-pub(super) fn project_for_directory(
+pub(super) fn projects_for_directory(
     body: &str,
     directory: &std::path::Path,
-) -> Result<Option<String>, ApiError> {
+) -> Result<(Vec<String>, bool), ApiError> {
     let target = crate::worktree::canonical_or_self(directory);
     let matches: Vec<Project> = projects(body)?
         .into_iter()
         .filter(|p| p.canonical == target)
         .collect();
-    match matches.len() {
-        0 => Ok(None),
-        1 if matches[0].unique => Ok(Some(matches[0].id.clone())),
-        _ => {
-            let safe_path: String = target
-                .to_string_lossy()
-                .chars()
-                .filter(|character| !character.is_control())
-                .collect();
-            Err(ApiError::plain(&crate::worktree::bounded(&format!(
-                "ambiguous project mapping for main checkout {safe_path}; worktree inventory refresh not attempted"
-            ))))
-        }
-    }
+    let ambiguous = matches.iter().any(|p| !p.unique);
+    let mut ids: Vec<String> = matches
+        .into_iter()
+        .filter(|p| p.unique)
+        .map(|p| p.id)
+        .collect();
+    ids.sort();
+    ids.dedup();
+    Ok((ids, ambiguous))
 }
 
 #[derive(serde::Deserialize)]
@@ -56,7 +51,6 @@ pub(crate) fn projects(body: &str) -> Result<Vec<Project>, ApiError> {
     let mut rows: Vec<Project> = serde_json::from_str(body)
         .map_err(|error| ApiError::new("invalid project list", &error))?;
     let mut ids = std::collections::HashMap::new();
-    let mut paths = std::collections::HashMap::new();
     for row in &mut rows {
         if row.id.trim().is_empty()
             || row.id.trim() != row.id
@@ -67,10 +61,9 @@ pub(crate) fn projects(body: &str) -> Result<Vec<Project>, ApiError> {
         }
         row.canonical = crate::worktree::canonical_or_self(&row.canonical);
         *ids.entry(row.id.clone()).or_insert(0usize) += 1;
-        *paths.entry(row.canonical.clone()).or_insert(0usize) += 1;
     }
     for row in &mut rows {
-        row.unique = ids[&row.id] == 1 && paths[&row.canonical] == 1;
+        row.unique = ids[&row.id] == 1;
     }
     Ok(rows)
 }
