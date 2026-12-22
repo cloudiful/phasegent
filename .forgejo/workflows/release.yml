@@ -79,6 +79,7 @@ jobs:
           persist-credentials: false
 
       - name: Ensure Rust target
+        if: matrix.target == 'x86_64-unknown-linux-musl'
         run: rustup target add ${{ matrix.target }}
 
       - name: Prepare unprivileged musl toolchain
