@@ -117,6 +117,29 @@ pub(crate) fn finalize_family_with(
     closing: Option<&str>,
     confirmation: MovePolicy<'_>,
 ) -> FamilyOutcome {
+    finalize_family_with_post_verify(
+        api,
+        mode,
+        target,
+        directory,
+        associated,
+        closing,
+        confirmation,
+        false,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn finalize_family_with_post_verify(
+    api: &dyn HostApi,
+    mode: CleanupMode,
+    target: &TargetResolver<'_>,
+    directory: &Path,
+    associated: &[String],
+    closing: Option<&str>,
+    confirmation: MovePolicy<'_>,
+    post_verify_follows: bool,
+) -> FamilyOutcome {
     let roots = root_sessions(associated);
     let close_root = close_root(mode, closing);
     // The read-only report pass must not start an API conversation at all;
@@ -281,6 +304,7 @@ pub(crate) fn finalize_family_with(
         &family,
         close_root.as_deref(),
         confirmation,
+        mode == CleanupMode::Prune && post_verify_follows,
     )
 }
 
@@ -294,6 +318,7 @@ pub(crate) fn finalize_family_with(
 /// every other candidate occupant and with the sessions already returned by
 /// this pass. The host operations are not globally atomic; the check only
 /// catches changes observed before the next mutation.
+#[allow(clippy::too_many_arguments)]
 fn release_family(
     api: &dyn HostApi,
     target: &TargetResolver<'_>,
@@ -302,6 +327,7 @@ fn release_family(
     family: &[String],
     close_root: Option<&str>,
     confirmation: MovePolicy<'_>,
+    skip_terminal_occupancy: bool,
 ) -> FamilyOutcome {
     let destination = match target.get().resolve() {
         Ok(path) => path.to_path_buf(),
@@ -399,30 +425,32 @@ fn release_family(
     // One successful lookup is not a vacated directory: a fresh complete
     // listing and the family's own answers must agree that nothing of ours
     // is hosted here any more.
-    match occupants_of_directory(api, directory) {
-        Ok(occupants) if !occupants.is_empty() => {
-            return FamilyOutcome::Keep(format!(
-                "{} session(s) are still hosted here",
-                occupants.len()
-            ));
-        }
-        Ok(_) => {}
-        Err(error) => return FamilyOutcome::Keep(incomplete(&error)),
-    }
-    match locate_roots(api, family) {
-        Ok(located) => {
-            if let Some(root) = located
-                .located
-                .iter()
-                .find(|root| same_directory(Path::new(&root.directory), directory))
-            {
+    if !skip_terminal_occupancy {
+        match occupants_of_directory(api, directory) {
+            Ok(occupants) if !occupants.is_empty() => {
                 return FamilyOutcome::Keep(format!(
-                    "OpenCode session '{}' is still hosted here after the move request",
-                    root.id
+                    "{} session(s) are still hosted here",
+                    occupants.len()
                 ));
             }
+            Ok(_) => {}
+            Err(error) => return FamilyOutcome::Keep(incomplete(&error)),
         }
-        Err(reason) => return FamilyOutcome::Keep(reason),
+        match locate_roots(api, family) {
+            Ok(located) => {
+                if let Some(root) = located
+                    .located
+                    .iter()
+                    .find(|root| same_directory(Path::new(&root.directory), directory))
+                {
+                    return FamilyOutcome::Keep(format!(
+                        "OpenCode session '{}' is still hosted here after the move request",
+                        root.id
+                    ));
+                }
+            }
+            Err(reason) => return FamilyOutcome::Keep(reason),
+        }
     }
     // The directory must still be free of running occupancy, and a session
     // this pass requested must not have started running either.

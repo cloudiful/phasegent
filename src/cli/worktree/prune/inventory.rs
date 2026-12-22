@@ -64,9 +64,7 @@ impl Pass {
         {
             counts.inventory_failures += 1;
         }
-        if counts.inventory_failures + counts.inventory_refreshed + counts.inventory_would_refresh
-            > 0
-        {
+        if counts.inventory_failures > 0 {
             crate::cli::report_local_warnings(
                 "OpenCode worktree inventory",
                 Some(format!(
