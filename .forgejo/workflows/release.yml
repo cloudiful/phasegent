@@ -213,7 +213,7 @@ jobs:
 
       - name: Upload artifact (Unix)
         if: runner.os != 'Windows'
-        uses: https://code.forgejo.org/forgejo/upload-artifact@v5
+        uses: https://forgejo-code.cloud1ful.com/forgejo/upload-artifact@v5
         with:
           overwrite: true
           name: native-${{ github.run_id }}-${{ matrix.target }}
@@ -223,7 +223,7 @@ jobs:
 
       - name: Upload artifact (Windows)
         if: runner.os == 'Windows'
-        uses: https://code.forgejo.org/forgejo/upload-artifact@v5
+        uses: https://forgejo-code.cloud1ful.com/forgejo/upload-artifact@v5
         with:
           overwrite: true
           name: native-${{ github.run_id }}-${{ matrix.target }}.exe
@@ -233,7 +233,7 @@ jobs:
 
       - name: Upload artifact (Windows MSI)
         if: runner.os == 'Windows'
-        uses: https://code.forgejo.org/forgejo/upload-artifact@v5
+        uses: https://forgejo-code.cloud1ful.com/forgejo/upload-artifact@v5
         with:
           overwrite: true
           name: native-${{ github.run_id }}-${{ matrix.target }}.msi
@@ -251,7 +251,7 @@ jobs:
           mode: prepare
           publish: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
 
-      - uses: https://code.forgejo.org/forgejo/download-artifact@v7
+      - uses: https://forgejo-code.cloud1ful.com/forgejo/download-artifact@v7
         with:
           pattern: native-${{ github.run_id }}-*
           path: ${{ steps.prepare.outputs.path }}
@@ -276,7 +276,7 @@ jobs:
           mode: prepare
           publish: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
 
-      - uses: https://code.forgejo.org/forgejo/download-artifact@v7
+      - uses: https://forgejo-code.cloud1ful.com/forgejo/download-artifact@v7
         with:
           pattern: native-${{ github.run_id }}-*
           path: ${{ steps.prepare.outputs.path }}
