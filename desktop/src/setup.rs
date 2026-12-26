@@ -20,6 +20,7 @@ pub enum Screen {
 
 pub struct Setup {
     pub guide: bool,
+    pub show_read_only_help: bool,
     pub screen: Screen,
     pub job: Option<Receiver<Reply>>,
     pub report: Option<Report>,
@@ -39,6 +40,7 @@ impl Setup {
     pub fn new() -> Self {
         Self {
             guide: true,
+            show_read_only_help: false,
             screen: Screen::Start,
             job: None,
             report: None,
@@ -80,6 +82,7 @@ impl Setup {
             }
             Ok(target) => {
                 self.target = target;
+                self.show_read_only_help = false;
                 self.screen = Screen::Confirm;
                 self.error = None;
                 self.reset_results();
@@ -99,6 +102,7 @@ impl Workspace {
         }
         self.setup.pat = secure_edit("");
         self.setup.error = None;
+        self.setup.show_read_only_help = false;
         let from = self.setup.screen;
         self.setup.screen = screen;
         if !matches!(screen, Screen::Tools | Screen::Preview) {
@@ -168,6 +172,7 @@ impl Workspace {
         {
             return;
         }
+        s.show_read_only_help = false;
         s.pat = secure_edit("");
         s.error = None;
         let (send, recv) = mpsc::sync_channel(1);

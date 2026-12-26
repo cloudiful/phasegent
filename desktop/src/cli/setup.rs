@@ -111,12 +111,25 @@ pub struct Slot {
     project: bool,
 }
 impl Slot {
-    pub fn destination(self) -> &'static str {
-        match (self.key, self.project) {
+    pub fn destination(self) -> String {
+        let path = match (self.key, self.project) {
             ("skill", _) => ".agents/skills/phasegent",
             ("pi_extension", _) => "Pi 用户目录 / extensions/phasegent.js",
             (_, true) => ".opencode/plugins/phasegent-worktree.js",
             (_, false) => "用户配置目录 / opencode/plugins/phasegent-worktree.js",
+        };
+        if self.project
+            && let Ok(dir) = env::current_dir()
+        {
+            return dir.join(path).display().to_string();
+        }
+        path.to_owned()
+    }
+    pub fn restart(self) -> &'static str {
+        match self.key {
+            "opencode_plugin" => "重启 OpenCode",
+            "pi_extension" => "重启 Pi",
+            _ => "重新加载 Skill",
         }
     }
     fn skill(self) -> bool {
@@ -215,7 +228,7 @@ fn doctor() -> Result<Report> {
         .as_bool()
         .ok_or(INVALID)?;
     let mut summary = format!(
-        "个人偏好：{}",
+        "个人：{}",
         personal.as_deref().unwrap_or(if redmine {
             "未设置（已有 Redmine 凭据）"
         } else {
@@ -235,7 +248,7 @@ fn doctor() -> Result<Report> {
                 | "redmine") => s,
                 _ => "未知",
             };
-            summary.push_str(&format!("   ·   环境优先于全局和个人：{key}={name}"));
+            summary.push_str(&format!("   ·   环境优先：{key}={name}"));
             overridden = true;
             break;
         }
