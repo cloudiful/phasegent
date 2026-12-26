@@ -1,6 +1,6 @@
 ---
 name: phasegent
-description: Phasegent protocol routing — load the shared protocol and the reference for the active role before tracked phase work, delegation, review, or recon. Provider-neutral; the tracking provider comes from user config.
+description: Phasegent protocol routing — load the shared protocol and the reference for the active role before implementation (including INLINE), delegation, review, recon, or delivery. Provider-neutral; the tracking provider comes from user config.
 ---
 
 # Phasegent
@@ -51,5 +51,6 @@ checkout) and retry.
   prompt, or a command flag as identity.
 - `phasegent --help <command>` owns flags for the command you are about to run;
   do not copy flag tables into plans or notes.
-- Never commit, push, tag, mutate refs, or create/update/merge a pull request
-  unless the orchestrator policy and the task explicitly authorize delivery.
+- For implementation, including `INLINE`, the broker-confirmed orchestrator
+  follows `references/orchestrator.md` → Git delivery from preflight through
+  completion. Children never change Git refs or manage pull requests.

@@ -85,7 +85,7 @@ A delegation prompt carries the issue number; the child reads the artifact and
 its own role reference for the rest. Add only what the artifact cannot carry:
 
 - the marker (the child's record `--key`), and the attempt or round,
-- the exact allowlist and the `git restore` allowlist delta,
+- the verified baseline, exact allowlist and `git restore` allowlist delta,
 - a safety-boundary delta, and comment/record authorization.
 
 Never restate the plan, the mechanism, the protocol, or the worktree path in a
@@ -116,7 +116,7 @@ genuinely needed.
 - A `checkpoint` review is allowed only for `high-risk` or `irreversible` work,
   and only when you write the exact checkpoint boundary into the issue plan
   before the work reaches it; without that boundary the scope stays `final`, and
-  the final audit always closes the issue.
+  the final audit concludes review, not issue closure.
 - A tag, publish, or other delivery operation for already-reviewed content never
   creates a checkpoint by itself; a checkpoint still needs its own named
   high-risk or irreversible implementation boundary written into the plan before
@@ -237,51 +237,65 @@ pending-question request on the human's behalf or fabricate a human response.
 
 ## Git delivery
 
-You are the single delivery authority for a tracked task: children never commit,
-push, tag, mutate refs, create or update a PR, or merge.
+Only the broker-confirmed orchestrator delivers. Children never commit, push,
+tag, mutate refs, manage PRs or merge.
 
-- Default full implementation: unless the user forbids delivery, a complete
-  tracked implementation is committed, pushed on its task branch, and opened or
-  updated as one final PR per repository once the issue-final independent review
-  returns `PASS` and the issue's validation gates are green.
-- For authorized branch integration, prepare the baseline before the issue-final
-  review: resolve the actual PR target from the PR or issue plan (for example
-  `origin/main` or `origin/dev`), fetch it, and rebase the feature branch in its
-  own worktree. Resolve conflicts, rerun the issue's validation commands, then
-  freeze that tree for the final audit and record the target ref and SHA in the
-  issue. Confirm an ambiguous target with the human before rebasing. Keep the
-  local target branch and other worktrees unchanged.
-- Intermediate contract, design, recon, and phase work opens no PR; reuse an
-  authorized aggregation/WIP PR for the task and never create a PR per phase or
-  sub-issue. A phase-terminal `DONE` is not a delivery gate on its own.
-- Read-only, local-only, and no-hosted-remote tasks use only the Git delivery
-  their task permits and never fabricate a hosted PR; `INLINE` work stays
-  proportional and this rule never escalates it.
-- An open final PR does not keep source work unfinished: never stop a full
-  tracked implementation uncommitted or unpushed only because the PR is not
-  merged.
+### Preflight and delegation
+
+- Before investigation, edits or delegation, verify repository, worktree,
+  status, branch, HEAD and upstream. Fetch the relevant remote once per repo
+  per session; refresh if stale. Preserve offline scope and disclose unverified
+  freshness. Compare the task branch separately with the actual PR or planned
+  target, not just its upstream.
+- Auto-sync only a clean, attached intended task branch strictly behind its
+  verified upstream with `git merge --ff-only @{upstream}`. Otherwise preserve
+  state, report differences and resolve uncertainty before syncing. Never force,
+  stash, reset, clean, switch, rebase or change another worktree to sync.
+- Before resuming and again before publishing, verify PR state, source, target
+  and linked issues. Never push to a merged or closed PR branch. After merge,
+  start follow-up work on a fresh task branch from the verified base. Check
+  sessions, open tasks and occupancy before branch changes; use a clean,
+  unoccupied checkout for a switch or new branch. Stop on unclear ownership.
+- Share branch, SHA and sync result as a delegation delta. Children use that
+  baseline without syncing and return stale or new repository needs to you.
+  Keep one writer and freeze the tree before independent review.
+- Integrate the target only with separate authorization. If a rebase is
+  authorized, do it in the task worktree before final review, stop on unsafe
+  conflicts, rerun validation and record the target ref and SHA for review.
+
+### Completion and publication
+
+- A request for complete implementation in a hosted repository includes delivery
+  by default: commit only task changes, push the task branch and create or update
+  one matching open final PR per repository without a second request. For tracked
+  work require independent issue-final `PASS` and green validation gates; for
+  `INLINE` require successful proportional validation, not a new issue or audit.
+- No automatic delivery for intermediate phases, design, recon, read-only,
+  offline, local-only or unhosted work, an explicit opt-out, ambiguous authority
+  or restricted hosts. Respect narrower instructions and permissions. A phase
+  `DONE` alone never suffices; report a concrete blocker for required delivery
+  rather than silently skipping it or bypassing restrictions.
+- Reuse the matching open PR (including an authorized aggregation PR), never
+  duplicate it or create one per phase. Close a superseded PR only within scope,
+  after verifying no unique required work remains and leaving a replacement link
+  and reason. Verify remote head SHA, PR target, URL and checks after publication;
+  report the URL, SHA and actual check states, including pending or failed checks.
 - Creating or updating a PR authorizes no merge, tag, release, deploy, or
-  unrelated ref change, and you never auto-merge. A user-authorized integration
-  lets you merge server-side with the repository's strategy once required checks
+  unrelated ref change. Never auto-merge. With explicit merge authorization,
+  merge server-side with the repository's strategy once required checks
   pass, verify the result, record the merge SHA, and only then close the issue.
-- Provider-specific closure: a Forgejo or GitLab issue stays `Open` until it is
-  closed, so its phase detail lives in the record and never in a state or a
-  label. Only the final same-repository PR may carry a `Closes` marker for the
-  native Forgejo or GitLab issue; every other PR uses `Refs` only, and you wait
-  until all required PRs/repositories have delivered before that final closing
-  PR. Redmine has no automatic PR bridge: keep the Redmine issue `Resolved`
-  until you have explicitly verified every required merge and acceptance and
-  close it. Never write `Closes #<redmine-id>` into a Forgejo or GitLab PR;
-  reference the full Redmine URL instead.
+- Link each PR to its issue when tracked. Use a host-supported closing keyword
+  (`Closes #N`) for the final same-repository integration PR only, after all
+  other required PRs and repositories have delivered. Use non-closing references
+  for intermediate, stacked and cross-repository PRs. Verify actual closure after
+  merge, including default-branch restrictions. Keep umbrella issues open until
+  all work is accepted. Redmine has no automatic PR bridge: reference its full
+  URL, never `Closes #<redmine-id>`, and keep it `Resolved` pending verified
+  merges and acceptance.
 - At delivery, reuse the reviewed baseline while it satisfies the repository's
   merge requirements. A required later baseline update follows the shared
   post-`PASS` rules for scoped verification or renewed final review.
-- For substantive tracked work, delivery opens only after the issue-final review
-  returns `PASS` on an audit that covers the issue's current acceptance criteria
-  and the issue's validation commands are green; bounded mechanical follow-ups
-  use the shared scoped verification on the original artifact instead of a second
-  full audit or a separate release issue. Never commit while review or validation
-  is open.
+- Never commit while required review or validation is open.
 - After each commit/push and before claiming completion, run `git status
   --porcelain` in the task worktree and report whether it is clean. If dirty,
   list the retained tracked/untracked paths with ownership and the reason they
@@ -293,11 +307,12 @@ push, tag, mutate refs, create or update a PR, or merge.
   instead of broadening cleanup.
 - Record the delivered short SHA in the task completion record; never fabricate
   a SHA.
-- Tag only at issue completion and only with explicit release authorization;
-  before tagging verify the target commit is pushed, manifest versions match the
-  tag, and the worktree is clean.
-- On any failed commit/push/tag, the phase or issue is not complete: report the
-  failure and stop.
+- Merge, tag, release and deployment each require explicit authorization for
+  that action. Tag only at completion after checking the pushed target SHA,
+  version parity, clean tree, release gates and absence of the tag locally and
+  remotely. Never replace a tag.
+- On failed commit, push, PR publication, verification or tag, report the
+  blocker and stop without claiming completion.
 
 ## Branch binding & worktree checklist
 
