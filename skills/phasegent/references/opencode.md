@@ -11,7 +11,9 @@ the dependent action; never simulate a role or substitute an unapproved tool.
   writes one directory under `~/.agents/skills` by default (`.agents/skills`
   with `--project`). The plugin supplies a routing hint, not a second skill.
 - `orchestrator` is `mode: primary`; `explore`, `executor` and `reviewer` are
-  subagents. Repeatable prompts use `/orchestrate` and `/review`. The verified
+  subagents. Use `/orchestrate` and `/review` when available. When `/review` is
+  taken (including OpenCode 2.6.7), use `/phasegent-review` if available.
+  Commands grant no additional authority. The verified
   primary follows `references/orchestrator.md` for preflight, delegation and Git
   delivery even for `INLINE` implementation; no slash command is required.
 - Use the native `subagent` tool with the permitted `agent`, `description` and

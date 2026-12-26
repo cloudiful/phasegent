@@ -32,8 +32,8 @@
 //! becomes the session directory through `context.session.move`,
 //! because the v2 worktree domain has no v1 `target` callback.
 //!
-//! `setup` also registers the issue #533 surface: no embedded skill and no
-//! slash command. The `phasegent` skill is one filesystem directory installed
+//! On supported hosts `setup` also registers agents and slash commands.
+//! The `phasegent` skill is one filesystem directory installed
 //! by `phasegent skill install`, so the host's normal skill discovery owns it
 //! and the adapter never registers a conflicting embedded copy. Each protocol
 //! agent receives only a short routing/safety hint, never a full role document.

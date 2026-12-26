@@ -33,12 +33,8 @@
 //     so a non-phasegent project keeps the host git strategy.
 //   * Session model hooks append a routing hint to outgoing protocol-agent
 //     requests. The full protocol remains in the `phasegent` filesystem skill.
-//   * No slash command: the live v2.0.11 command draft exposes only
-//     `add({ name, description, execute })`, and `execute` must return an
-//     Effect that a promise plugin cannot build. Registering through the
-//     typed SDK's `update(name, mutate)` draft raised a `TypeError` and the
-//     host then disabled the whole plugin, redirect hook included (issue #533
-//     host evidence), so `phasegent worktree acquire` stays the manual path.
+//   * Optional agent and command transforms supply the Phasegent workflow
+//     without replacing the host default agent or existing commands.
 //
 // The npm `@opencode-ai/plugin` type package can lag the binary it ships with
 // (`tool`, `worktree`, `session` and `location` are absent from 1.18.25 while
@@ -101,7 +97,8 @@ import {
   worktreeForSession,
 } from "./session.js";
 import { reconcileSessionLocation } from "./session-reconcile.js";
-import { appendSkillHint, isProtocolAgent } from "./agents.js";
+import { appendSkillHint, configureAgents, isProtocolAgent, restrictChildren } from "./agents.js";
+import { registerCommands } from "./commands.js";
 import { SKILL_ROUTING_HINT } from "./skills.js";
 import {
   gitWorktreeAdd,
@@ -223,6 +220,17 @@ const PhasegentWorktreePlugin = {
         } catch (error) {
           warn(`phasegent: ${kind} routing hint registration failed (${errorText(error)})`);
         }
+      }
+    }
+    for (const [name, register] of [
+      ["agents", () => context?.agent?.transform?.(configureAgents)],
+      ["child permissions", () => context?.permission?.hook?.("evaluate", restrictChildren)],
+      ["commands", () => registerCommands(context)],
+    ]) {
+      try {
+        registrations.push(await register());
+      } catch (error) {
+        warn(`phasegent: ${name} registration failed (${errorText(error)})`);
       }
     }
     try {
