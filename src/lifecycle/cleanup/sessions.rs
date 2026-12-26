@@ -58,8 +58,6 @@ pub(crate) enum FamilyOutcome {
     /// The family's idle sessions were returned to the verified main
     /// checkout and the directory may be removed.
     Released { sessions: Vec<String> },
-    /// A preview: the family *would* be returned; nothing was moved.
-    Releasable { sessions: Vec<String> },
     /// The directory must be kept, with the bounded reason that decided it.
     Keep(String),
 }
@@ -68,9 +66,7 @@ impl FamilyOutcome {
     /// The keep reason, or `None` when removal may proceed.
     pub(crate) fn keep_reason(&self) -> Option<String> {
         match self {
-            Self::Unmanaged | Self::Vacant | Self::Released { .. } | Self::Releasable { .. } => {
-                None
-            }
+            Self::Unmanaged | Self::Vacant | Self::Released { .. } => None,
             Self::Keep(reason) => Some(reason.clone()),
         }
     }
@@ -92,53 +88,6 @@ pub(crate) fn finalize_family(
     directory: &Path,
     associated: &[String],
     closing: Option<&str>,
-) -> FamilyOutcome {
-    finalize_family_with(
-        api,
-        mode,
-        target,
-        directory,
-        associated,
-        closing,
-        MovePolicy::NoWait,
-    )
-}
-
-/// [`finalize_family`] with an explicit move-confirmation policy. Only an
-/// actual prune passes [`MovePolicy::Bounded`]; every other caller keeps the
-/// historical immediate read.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn finalize_family_with(
-    api: &dyn HostApi,
-    mode: CleanupMode,
-    target: &TargetResolver<'_>,
-    directory: &Path,
-    associated: &[String],
-    closing: Option<&str>,
-    confirmation: MovePolicy<'_>,
-) -> FamilyOutcome {
-    finalize_family_with_post_verify(
-        api,
-        mode,
-        target,
-        directory,
-        associated,
-        closing,
-        confirmation,
-        false,
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn finalize_family_with_post_verify(
-    api: &dyn HostApi,
-    mode: CleanupMode,
-    target: &TargetResolver<'_>,
-    directory: &Path,
-    associated: &[String],
-    closing: Option<&str>,
-    confirmation: MovePolicy<'_>,
-    post_verify_follows: bool,
 ) -> FamilyOutcome {
     let roots = root_sessions(associated);
     let close_root = close_root(mode, closing);
@@ -178,11 +127,7 @@ pub(crate) fn finalize_family_with_post_verify(
     // One complete, unfiltered listing answers both questions: it is the
     // superset a "this directory is free" claim is checked against, and the
     // same rows are then filtered by candidate path for occupant handling.
-    let listing = match (mode == CleanupMode::Preview)
-        .then(|| api.preview_listing())
-        .flatten()
-        .unwrap_or_else(|| all_sessions(api))
-    {
+    let listing = match all_sessions(api) {
         Ok(listing) => listing,
         Err(error) => return FamilyOutcome::Keep(incomplete(&error)),
     };
@@ -282,19 +227,7 @@ pub(crate) fn finalize_family_with_post_verify(
         return FamilyOutcome::Keep(hosted_reason(&ids));
     }
     if !mode.may_move_sessions() {
-        // The preview proposes moving the family, so it must prove the same
-        // target the removal would move to: an unverifiable main checkout is
-        // the blocker the removal would meet, reported with the same keep
-        // reason and zero mutations.
-        if !movable.is_empty() {
-            return match target.get().resolve() {
-                Ok(_) => FamilyOutcome::Releasable { sessions: movable },
-                Err(reason) => FamilyOutcome::Keep(format!(
-                    "no verified main checkout to move the associated OpenCode session to: {reason}"
-                )),
-            };
-        }
-        return FamilyOutcome::Releasable { sessions: movable };
+        return FamilyOutcome::Keep(hosted_reason(&movable));
     }
     release_family(
         api,
@@ -303,8 +236,6 @@ pub(crate) fn finalize_family_with_post_verify(
         movable,
         &family,
         close_root.as_deref(),
-        confirmation,
-        mode == CleanupMode::Prune && post_verify_follows,
     )
 }
 
@@ -318,7 +249,6 @@ pub(crate) fn finalize_family_with_post_verify(
 /// every other candidate occupant and with the sessions already returned by
 /// this pass. The host operations are not globally atomic; the check only
 /// catches changes observed before the next mutation.
-#[allow(clippy::too_many_arguments)]
 fn release_family(
     api: &dyn HostApi,
     target: &TargetResolver<'_>,
@@ -326,8 +256,6 @@ fn release_family(
     movable: Vec<String>,
     family: &[String],
     close_root: Option<&str>,
-    confirmation: MovePolicy<'_>,
-    skip_terminal_occupancy: bool,
 ) -> FamilyOutcome {
     let destination = match target.get().resolve() {
         Ok(path) => path.to_path_buf(),
@@ -406,7 +334,7 @@ fn release_family(
         // Acceptance is not relocation. Observe immediately, without starting
         // the wait budget: pending continues to the next sibling, while an
         // unsafe answer stops new requests and leaves accepted moves in place.
-        match confirmation.observe_request(api, id, directory, &destination) {
+        match MovePolicy::NoWait.observe_request(api, id, directory, &destination) {
             crate::lifecycle::cleanup::wait::RequestOutcome::Confirmed => {}
             crate::lifecycle::cleanup::wait::RequestOutcome::Pending => pending.push(id.clone()),
             crate::lifecycle::cleanup::wait::RequestOutcome::Unsafe(reason) => {
@@ -414,43 +342,36 @@ fn release_family(
             }
         }
     }
-    // Stage B: one shared wait phase for all pending accepted requests.
-    if let Err(reason) =
-        confirmation.wait_pending(api, &mut pending, directory, &destination, || {
-            running_blocker(api, directory, close_root, None, &accepted)
-        })
-    {
-        return FamilyOutcome::Keep(reason);
+    if let Some(id) = pending.first() {
+        return FamilyOutcome::Keep(super::wait::not_left(id));
     }
     // One successful lookup is not a vacated directory: a fresh complete
     // listing and the family's own answers must agree that nothing of ours
     // is hosted here any more.
-    if !skip_terminal_occupancy {
-        match occupants_of_directory(api, directory) {
-            Ok(occupants) if !occupants.is_empty() => {
+    match occupants_of_directory(api, directory) {
+        Ok(occupants) if !occupants.is_empty() => {
+            return FamilyOutcome::Keep(format!(
+                "{} session(s) are still hosted here",
+                occupants.len()
+            ));
+        }
+        Ok(_) => {}
+        Err(error) => return FamilyOutcome::Keep(incomplete(&error)),
+    }
+    match locate_roots(api, family) {
+        Ok(located) => {
+            if let Some(root) = located
+                .located
+                .iter()
+                .find(|root| same_directory(Path::new(&root.directory), directory))
+            {
                 return FamilyOutcome::Keep(format!(
-                    "{} session(s) are still hosted here",
-                    occupants.len()
+                    "OpenCode session '{}' is still hosted here after the move request",
+                    root.id
                 ));
             }
-            Ok(_) => {}
-            Err(error) => return FamilyOutcome::Keep(incomplete(&error)),
         }
-        match locate_roots(api, family) {
-            Ok(located) => {
-                if let Some(root) = located
-                    .located
-                    .iter()
-                    .find(|root| same_directory(Path::new(&root.directory), directory))
-                {
-                    return FamilyOutcome::Keep(format!(
-                        "OpenCode session '{}' is still hosted here after the move request",
-                        root.id
-                    ));
-                }
-            }
-            Err(reason) => return FamilyOutcome::Keep(reason),
-        }
+        Err(reason) => return FamilyOutcome::Keep(reason),
     }
     // The directory must still be free of running occupancy, and a session
     // this pass requested must not have started running either.

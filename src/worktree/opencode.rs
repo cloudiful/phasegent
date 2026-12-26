@@ -31,8 +31,6 @@ mod api;
 mod occupancy;
 #[path = "opencode/parse.rs"]
 mod parse;
-pub(crate) use super::naming::cache_base_dir;
-pub(crate) use parse::projects;
 #[path = "opencode/process.rs"]
 mod process;
 

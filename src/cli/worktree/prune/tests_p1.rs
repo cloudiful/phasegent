@@ -7,7 +7,6 @@
 use std::cell::RefCell;
 
 use super::*;
-use crate::lifecycle::cleanup::target::{MoveTarget, TargetResolver};
 use crate::worktree::opencode::test_support::FakeOpenCodeApi;
 use crate::worktree::registry::{DirectoryLegacyIssue, DirectoryRecord, DirectoryTask};
 
@@ -16,22 +15,12 @@ fn candidate_directory() -> PathBuf {
     PathBuf::from("/tmp/pg-p1-candidate")
 }
 
-/// The verified main checkout every case moves to.
-fn main_directory() -> PathBuf {
-    PathBuf::from("/tmp/pg-p1-main")
-}
-
-fn scope<'a>(target: &'a TargetResolver<'a>) -> PruneScope<'a> {
+fn scope() -> PruneScope<'static> {
     PruneScope {
         identity: "/tmp/pg-p1-identity",
         repo_path: Path::new("/tmp/pg-p1-repo"),
         records: &[],
-        target,
     }
-}
-
-fn target() -> TargetResolver<'static> {
-    TargetResolver::resolved(MoveTarget::Main(main_directory()))
 }
 
 /// A registry record with the given durable tasks and legacy issues.
@@ -121,8 +110,7 @@ impl IssueStateSource for CountingSource {
 #[test]
 fn the_first_keeping_task_stops_the_later_task_reads() {
     let source = CountingSource::new(&[2, 3]);
-    let target = target();
-    let scope = scope(&target);
+    let scope = scope();
     let verdict = closure_of(&source, &scope, &record(&[1, 2, 3], &[]), None);
     assert_eq!(
         verdict,
@@ -138,8 +126,7 @@ fn the_first_keeping_task_stops_the_later_task_reads() {
 #[test]
 fn every_association_is_read_when_all_of_them_are_closed() {
     let source = CountingSource::new(&[1, 2, 3, 4]);
-    let target = target();
-    let scope = scope(&target);
+    let scope = scope();
     let verdict = closure_of(&source, &scope, &record(&[1, 2, 3], &[4]), None);
     assert_eq!(verdict, IssueClosure::Closed);
     assert_eq!(
@@ -152,8 +139,7 @@ fn every_association_is_read_when_all_of_them_are_closed() {
 #[test]
 fn a_keeping_legacy_issue_stops_the_later_legacy_reads() {
     let source = CountingSource::new(&[1]);
-    let target = target();
-    let scope = scope(&target);
+    let scope = scope();
     let verdict = closure_of(&source, &scope, &record(&[1], &[2, 3]), None);
     assert_eq!(
         verdict,
@@ -169,8 +155,7 @@ fn a_keeping_legacy_issue_stops_the_later_legacy_reads() {
 #[test]
 fn an_incomplete_task_identity_keeps_without_reading_the_provider() {
     let source = CountingSource::new(&[1, 2]);
-    let target = target();
-    let scope = scope(&target);
+    let scope = scope();
     let mut incomplete = record(&[1, 2], &[]);
     incomplete.tasks[0].instance = None;
     let verdict = closure_of(&source, &scope, &incomplete, None);
@@ -189,13 +174,11 @@ fn an_incomplete_task_identity_keeps_without_reading_the_provider() {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn the_post_move_verification_reads_the_running_state_once() {
+fn the_final_verification_reads_the_running_state_once() {
     let api = FakeOpenCodeApi::empty().with_running_session("ses_run", &candidate_directory());
-    let target = target();
-    let scope = scope(&target);
     let candidate = candidate();
-    let rejection = verify_family_after_move(&api, &scope, &candidate, &[])
-        .expect_err("a running session must keep the directory");
+    let rejection =
+        verify_running(&api, &candidate).expect_err("a running session must keep the directory");
     assert!(
         rejection.message.contains("running OpenCode session"),
         "got: {}",
@@ -204,7 +187,7 @@ fn the_post_move_verification_reads_the_running_state_once() {
     assert_eq!(
         api.active_calls(),
         1,
-        "the post-move verification reads the running state exactly once"
+        "the final verification reads the running state exactly once"
     );
     assert_eq!(
         api.session_calls(),
@@ -216,10 +199,8 @@ fn the_post_move_verification_reads_the_running_state_once() {
 #[test]
 fn the_earlier_running_snapshot_is_redundant_with_the_final_verification() {
     let api = FakeOpenCodeApi::empty().with_running_session("ses_run", &candidate_directory());
-    let target = target();
-    let scope = scope(&target);
     let candidate = candidate();
-    let _ = verify_family_after_move(&api, &scope, &candidate, &[]);
+    let _ = verify_running(&api, &candidate);
     assert_eq!((api.active_calls(), api.session_calls()), (1, 1));
     // The earlier snapshot the post-move path used to take reads the very same
     // running state again: one running query and one location per running
@@ -234,36 +215,11 @@ fn the_earlier_running_snapshot_is_redundant_with_the_final_verification() {
 }
 
 #[test]
-fn an_occupied_descendant_keeps_without_a_lineage_read() {
-    let api = FakeOpenCodeApi::empty()
-        .with_session("ses_other", &main_directory())
-        .with_session("ses_child", &candidate_directory())
-        .with_parent("ses_child", "ses_other");
-    let target = target();
-    let scope = scope(&target);
-    let candidate = candidate();
-    let rejection = verify_family_after_move(&api, &scope, &candidate, &["ses_root".to_owned()])
-        .expect_err("a hosted occupant must keep the directory");
-    assert!(
-        rejection.message.contains("still hosted here"),
-        "got: {}",
-        rejection.message
-    );
-    assert_eq!(
-        api.session_calls(),
-        1,
-        "the verification locates the family root and traverses no lineage"
-    );
-}
-
-#[test]
-fn a_fresh_running_change_after_the_moves_keeps_the_directory() {
+fn a_fresh_running_change_after_the_scan_keeps_the_directory() {
     let api = FakeOpenCodeApi::empty().with_running_session("ses_run", &candidate_directory());
-    let target = target();
-    let scope = scope(&target);
     let candidate = candidate();
-    let rejection = verify_family_after_move(&api, &scope, &candidate, &[])
-        .expect_err("a session that started running after the moves must keep the directory");
+    let rejection = verify_running(&api, &candidate)
+        .expect_err("a session that started running after the scan must keep the directory");
     assert!(
         rejection
             .message

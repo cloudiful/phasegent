@@ -1,7 +1,7 @@
 use super::opencode;
 pub(crate) use super::opencode::{
-    ApiError, Inventory, LocatedSession, OpenCodeApi as HostApi, all_sessions, cache_base_dir,
-    occupants_of_directory, projects,
+    ApiError, Inventory, LocatedSession, OpenCodeApi as HostApi, all_sessions,
+    occupants_of_directory,
 };
 
 pub(crate) fn production() -> impl HostApi + Inventory {

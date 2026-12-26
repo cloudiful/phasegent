@@ -27,11 +27,7 @@ use serde::Serialize;
 
 use crate::cli::report_local_warnings;
 use crate::infra::storage::Storage;
-use crate::lifecycle::cleanup::CleanupMode;
-use crate::lifecycle::cleanup::TargetResolver;
 use crate::lifecycle::cleanup::candidate;
-use crate::lifecycle::cleanup::sessions::{self, FamilyOutcome};
-use crate::lifecycle::cleanup::wait::MovePolicy;
 use crate::worktree::git::worktree_remove;
 use crate::worktree::host::HostApi;
 use crate::worktree::registry::{self, DirectoryRecord};
@@ -61,7 +57,6 @@ pub(crate) struct PruneScope<'a> {
     pub identity: &'a str,
     pub repo_path: &'a Path,
     pub records: &'a [DirectoryRecord],
-    pub target: &'a TargetResolver<'a>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -573,31 +568,6 @@ pub(crate) fn prune_pass(
     mode: PruneMode,
     stages: &dyn Fn(PruneStage),
 ) -> PruneSummary {
-    prune_pass_with_policy(
-        storage,
-        runner,
-        scan_api,
-        fresh_api,
-        scope,
-        source,
-        mode,
-        MovePolicy::NoWait,
-        stages,
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn prune_pass_with_policy(
-    storage: &Storage,
-    runner: &dyn WorktreeRunner,
-    scan_api: &dyn HostApi,
-    fresh_api: &dyn HostApi,
-    scope: &PruneScope<'_>,
-    source: &dyn IssueStateSource,
-    mode: PruneMode,
-    confirmation: MovePolicy<'_>,
-    stages: &dyn Fn(PruneStage),
-) -> PruneSummary {
     prune_pass_with_snapshot(
         storage,
         runner,
@@ -606,7 +576,6 @@ pub(crate) fn prune_pass_with_policy(
         scope,
         source,
         mode,
-        confirmation,
         stages,
         &std::cell::OnceCell::new(),
         false,
@@ -622,7 +591,6 @@ pub(super) fn prune_pass_with_snapshot(
     scope: &PruneScope<'_>,
     source: &dyn IssueStateSource,
     mode: PruneMode,
-    confirmation: MovePolicy<'_>,
     stages: &dyn Fn(PruneStage),
     snapshot: &std::cell::OnceCell<Result<active_guard::RunningSnapshot, String>>,
     absent_only: bool,
@@ -636,7 +604,6 @@ pub(super) fn prune_pass_with_snapshot(
         scope,
         source,
         mode,
-        confirmation,
         stages,
         snapshot,
         absent_only,
@@ -655,7 +622,6 @@ pub(super) fn prune_pass_with_snapshot_timed(
     scope: &PruneScope<'_>,
     source: &dyn IssueStateSource,
     mode: PruneMode,
-    confirmation: MovePolicy<'_>,
     stages: &dyn Fn(PruneStage),
     snapshot: &std::cell::OnceCell<Result<active_guard::RunningSnapshot, String>>,
     absent_only: bool,
@@ -727,7 +693,6 @@ pub(super) fn prune_pass_with_snapshot_timed(
             source,
             candidate,
             mode,
-            confirmation,
             stages,
             index + 1,
             timing,
@@ -767,7 +732,6 @@ fn apply_candidate(
     source: &dyn IssueStateSource,
     candidate: &DirectoryCandidate,
     mode: PruneMode,
-    confirmation: MovePolicy<'_>,
     stages: &dyn Fn(PruneStage),
     candidate_index: usize,
     timing: &TimingStats,
@@ -860,258 +824,74 @@ fn apply_candidate(
         }
         PruneDisposition::Removable => {
             if mode.is_report() {
-                match preview_family(api, scope, candidate) {
-                    FamilyOutcome::Keep(reason) => {
-                        action.result = "skipped_protected".to_owned();
-                        action.reason_code = Some("session_family");
-                        action.message = Some(reason);
+                action.prunable = true;
+                action.result = "prunable".to_owned();
+                action.message = Some(
+                    "dry-run: would call git worktree remove without moving sessions".to_owned(),
+                );
+                return action;
+            }
+            let verify = |destructive: bool| {
+                timing.measure_stage(timing::VERIFICATION, || {
+                    let cache = recheck(storage, runner, scope, source, candidate, attestations)?;
+                    if destructive {
+                        verify_running(api, candidate)?;
                     }
-                    FamilyOutcome::Releasable { sessions } => {
-                        action.prunable = true;
-                        action.result = "prunable".to_owned();
-                        action.message = Some(dry_run_message(sessions.len()));
-                    }
-                    _ => {
-                        action.prunable = true;
-                        action.result = "prunable".to_owned();
-                        action.message = Some("dry-run: would call git worktree remove".to_owned());
-                    }
+                    Ok::<_, Rejection>(cache)
+                })
+            };
+            let prepare = || {
+                if verify(candidate.cache.is_some())? != candidate.cache {
+                    return Err(Rejection::new(
+                        "cache_changed",
+                        "the root .cache inventory changed before cleanup",
+                    ));
                 }
-            } else {
-                match timing.measure_stage(timing::VERIFICATION, || {
-                    recheck(storage, runner, api, scope, source, candidate, attestations)
-                }) {
-                    Err(rejection) => {
-                        action.result = "skipped_protected".to_owned();
-                        action.reason_code = Some(rejection.code);
-                        action.message = Some(format!("kept on re-check: {}", rejection.message));
-                    }
-                    Ok((associated, fresh_cache)) => {
-                        if fresh_cache != candidate.cache {
-                            action.result = "skipped_protected".to_owned();
-                            action.reason_code = Some("cache_changed");
-                            action.message = Some(
-                                "kept on re-check: the root .cache inventory changed before the moves"
-                                    .to_owned(),
-                            );
-                        } else {
-                            let family = timing.measure_stage(timing::FAMILY_MOVE, || {
-                                sessions::finalize_family_with_post_verify(
-                                    api,
-                                    CleanupMode::Prune,
-                                    scope.target,
-                                    &candidate.canonical_path,
-                                    &associated,
-                                    None,
-                                    confirmation,
-                                    true,
-                                )
-                            });
-                            match family {
-                                FamilyOutcome::Keep(reason) => {
-                                    action.result = "skipped_protected".to_owned();
-                                    action.reason_code = Some("session_family");
-                                    action.message = Some(format!("kept on re-check: {reason}"));
-                                }
-                                _ => {
-                                    if candidate.cache.is_some() {
-                                        // A cache-bearing candidate keeps two
-                                        // fresh mutation boundaries. The first
-                                        // one runs after the family move and
-                                        // before the cache is deleted: the
-                                        // deletion is destructive and cannot be
-                                        // undone, so the evidence must be fresh
-                                        // before it. The second one runs after
-                                        // the actual clearance and before the
-                                        // removal.
-                                        let pre_clearance =
-                                            timing.measure_stage(timing::VERIFICATION, || {
-                                                post_move_recheck(
-                                                    storage,
-                                                    runner,
-                                                    api,
-                                                    scope,
-                                                    source,
-                                                    candidate,
-                                                    attestations,
-                                                )
-                                            });
-                                        match pre_clearance {
-                                            Err(rejection) => {
-                                                action.result = "skipped_protected".to_owned();
-                                                action.reason_code = Some(rejection.code);
-                                                action.message = Some(format!(
-                                                    "kept on re-check: {}",
-                                                    rejection.message
-                                                ));
-                                            }
-                                            Ok(fresh) if fresh != candidate.cache => {
-                                                action.result = "skipped_protected".to_owned();
-                                                action.reason_code = Some("cache_changed");
-                                                action.message = Some(
-                                                    "kept on re-check: the root .cache inventory                                                      changed before the cleanup"
-                                                        .to_owned(),
-                                                );
-                                            }
-                                            Ok(_) => {
-                                                let cleared = timing.measure_stage(
-                                                    timing::CACHE_DELETE_RECLAIM,
-                                                    || {
-                                                        crate::worktree::cache::clear_cache_only(
-                                                            runner,
-                                                            Path::new(&candidate.worktree_path),
-                                                            candidate.cache.as_ref(),
-                                                        )
-                                                    },
-                                                );
-                                                match cleared {
-                                                    Err(reason) => {
-                                                        action.result =
-                                                            "skipped_protected".to_owned();
-                                                        action.reason_code =
-                                                            Some("cache_cleanup_failed");
-                                                        action.message = Some(format!(
-                                                            "kept on re-check: {reason}"
-                                                        ));
-                                                    }
-                                                    Ok(removed_cache) => {
-                                                        let post_clearance = timing.measure_stage(
-                                                            timing::VERIFICATION,
-                                                            || {
-                                                                post_move_recheck(
-                                                                    storage,
-                                                                    runner,
-                                                                    api,
-                                                                    scope,
-                                                                    source,
-                                                                    candidate,
-                                                                    attestations,
-                                                                )
-                                                            },
-                                                        );
-                                                        match post_clearance {
-                                                            Err(rejection) => {
-                                                                action.result =
-                                                                    "skipped_protected".to_owned();
-                                                                action.reason_code =
-                                                                    Some(rejection.code);
-                                                                action.message = Some(format!(
-                                                                    "kept after cache cleanup: {}",
-                                                                    rejection.message
-                                                                ));
-                                                            }
-                                                            Ok(Some(_)) => {
-                                                                action.result =
-                                                                    "skipped_protected".to_owned();
-                                                                action.reason_code =
-                                                                    Some("cache_reappeared");
-                                                                action.message = Some(
-                                                                    "kept after cache cleanup: a root                                                                      .cache reappeared before the                                                                      worktree removal"
-                                                                        .to_owned(),
-                                                                );
-                                                            }
-                                                            Ok(None) => {
-                                                                stages(PruneStage::Deleting {
-                                                                    candidate: candidate_index,
-                                                                });
-                                                                apply_removal(
-                                                                    storage,
-                                                                    runner,
-                                                                    scope,
-                                                                    candidate,
-                                                                    &mut action,
-                                                                    timing,
-                                                                    removed_cache,
-                                                                );
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    } else {
-                                        // A candidate without a root .cache has
-                                        // nothing destructive to authorize: the
-                                        // cleanliness probe is not a mutation,
-                                        // so it runs before the one final fresh
-                                        // check, and no external Git process
-                                        // sits between that check and the
-                                        // removal.
-                                        let probe = timing.measure_stage(
-                                            timing::CACHE_DELETE_RECLAIM,
-                                            || {
-                                                crate::worktree::cache::clear_cache_only(
-                                                    runner,
-                                                    Path::new(&candidate.worktree_path),
-                                                    None,
-                                                )
-                                            },
-                                        );
-                                        match probe {
-                                            Err(reason) => {
-                                                action.result = "skipped_protected".to_owned();
-                                                action.reason_code =
-                                                    Some("cleanliness_probe_failed");
-                                                action.message =
-                                                    Some(format!("kept on re-check: {reason}"));
-                                            }
-                                            Ok(_) => {
-                                                let final_check = timing.measure_stage(
-                                                    timing::VERIFICATION,
-                                                    || {
-                                                        post_move_recheck(
-                                                            storage,
-                                                            runner,
-                                                            api,
-                                                            scope,
-                                                            source,
-                                                            candidate,
-                                                            attestations,
-                                                        )
-                                                    },
-                                                );
-                                                match final_check {
-                                                    Err(rejection) => {
-                                                        action.result =
-                                                            "skipped_protected".to_owned();
-                                                        action.reason_code = Some(rejection.code);
-                                                        action.message = Some(format!(
-                                                            "kept on re-check: {}",
-                                                            rejection.message
-                                                        ));
-                                                    }
-                                                    Ok(Some(_)) => {
-                                                        action.result =
-                                                            "skipped_protected".to_owned();
-                                                        action.reason_code =
-                                                            Some("cache_reappeared");
-                                                        action.message = Some(
-                                                            "kept on re-check: a root .cache                                                              appeared before the worktree removal"
-                                                                .to_owned(),
-                                                        );
-                                                    }
-                                                    Ok(None) => {
-                                                        stages(PruneStage::Deleting {
-                                                            candidate: candidate_index,
-                                                        });
-                                                        apply_removal(
-                                                            storage,
-                                                            runner,
-                                                            scope,
-                                                            candidate,
-                                                            &mut action,
-                                                            timing,
-                                                            None,
-                                                        );
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
+                let removed_cache = timing
+                    .measure_stage(timing::CACHE_DELETE_RECLAIM, || {
+                        crate::worktree::cache::clear_cache_only(
+                            runner,
+                            Path::new(&candidate.worktree_path),
+                            candidate.cache.as_ref(),
+                        )
+                    })
+                    .map_err(|reason| {
+                        Rejection::new(
+                            if candidate.cache.is_some() {
+                                "cache_cleanup_failed"
+                            } else {
+                                "cleanliness_probe_failed"
+                            },
+                            reason,
+                        )
+                    })?;
+                if verify(true)?.is_some() {
+                    return Err(Rejection::new(
+                        "cache_reappeared",
+                        "a root .cache appeared before worktree removal",
+                    ));
+                }
+                Ok(removed_cache)
+            };
+            match prepare() {
+                Err(rejection) => {
+                    action.result = "skipped_protected".to_owned();
+                    action.reason_code = Some(rejection.code);
+                    action.message = Some(format!("kept on re-check: {}", rejection.message));
+                }
+                Ok(removed_cache) => {
+                    stages(PruneStage::Deleting {
+                        candidate: candidate_index,
+                    });
+                    apply_removal(
+                        storage,
+                        runner,
+                        scope,
+                        candidate,
+                        &mut action,
+                        timing,
+                        removed_cache,
+                    );
                 }
             }
         }
@@ -1119,52 +899,23 @@ fn apply_candidate(
     action
 }
 
-fn associated_sessions(candidate: &DirectoryCandidate) -> Vec<String> {
-    let mut ids: Vec<String> = candidate
-        .sessions
-        .iter()
-        .map(|session| session.trim().to_owned())
-        .filter(|session| crate::worktree::host::owns_session(session))
-        .collect();
-    ids.sort();
-    ids.dedup();
-    ids
-}
-
-fn preview_family(
-    api: &dyn HostApi,
-    scope: &PruneScope<'_>,
-    candidate: &DirectoryCandidate,
-) -> FamilyOutcome {
-    sessions::finalize_family(
-        api,
-        CleanupMode::Preview,
-        scope.target,
-        &candidate.canonical_path,
-        &associated_sessions(candidate),
-        None,
-    )
-}
-
-fn dry_run_message(sessions: usize) -> String {
-    match sessions {
-        0 => "dry-run: would call git worktree remove".to_owned(),
-        1 => "dry-run: would return 1 idle OpenCode session to the main checkout, then call git worktree remove".to_owned(),
-        many => format!(
-            "dry-run: would return {many} idle OpenCode sessions to the main checkout, then call git worktree remove"
-        ),
+fn verify_running(api: &dyn HostApi, candidate: &DirectoryCandidate) -> Result<(), Rejection> {
+    let snapshot = active_guard::RunningSnapshot::capture(api)
+        .map_err(|_| Rejection::new("host_lookup_error", "running-session lookup failed"))?;
+    if let Some(reason) = snapshot.keep_reason(&candidate.canonical_path) {
+        return Err(Rejection::new("running_session", reason));
     }
+    Ok(())
 }
 
 fn recheck(
     storage: &Storage,
     runner: &dyn WorktreeRunner,
-    _api: &dyn HostApi,
     scope: &PruneScope<'_>,
     source: &dyn IssueStateSource,
     candidate: &DirectoryCandidate,
     attestations: &super::LegacyAttestations,
-) -> Result<(Vec<String>, Option<crate::worktree::cache::CacheInventory>), Rejection> {
+) -> Result<Option<crate::worktree::cache::CacheInventory>, Rejection> {
     let fresh = registry::load_records(storage, Some(scope.identity)).map_err(|error| {
         Rejection::new(
             "registry_read_failed",
@@ -1184,7 +935,6 @@ fn recheck(
         identity: scope.identity,
         repo_path: scope.repo_path,
         records: &fresh,
-        target: scope.target,
     };
     let fresh_record = fresh
         .iter()
@@ -1195,11 +945,17 @@ fn recheck(
                 "the candidate's registry record is gone",
             )
         })?;
+    if fresh_record != &candidate.expected {
+        return Err(Rejection::new(
+            "registration_changed",
+            "directory registration changed after the scan",
+        ));
+    }
     source.invalidate(scope.repo_path, &fresh_record.issue_numbers());
     let classified =
         classify_local_closure(runner, &fresh_scope, source, fresh_record, attestations);
     if let PruneDisposition::Removable = classified.disposition {
-        Ok((associated_sessions(&classified), classified.cache))
+        Ok(classified.cache)
     } else {
         Err(classification_rejection(&classified))
     }
@@ -1226,76 +982,6 @@ fn recheck_reason(disposition: &PruneDisposition) -> String {
         }
         PruneDisposition::MissingDirectory => "the directory vanished".to_owned(),
     }
-}
-
-fn post_move_recheck(
-    storage: &Storage,
-    runner: &dyn WorktreeRunner,
-    api: &dyn HostApi,
-    scope: &PruneScope<'_>,
-    source: &dyn IssueStateSource,
-    candidate: &DirectoryCandidate,
-    attestations: &super::LegacyAttestations,
-) -> Result<Option<crate::worktree::cache::CacheInventory>, Rejection> {
-    let fresh = registry::load_records(storage, Some(scope.identity)).map_err(|error| {
-        Rejection::new(
-            "registry_read_failed",
-            format!(
-                "could not re-read the directory registry: {}",
-                error.message
-            ),
-        )
-    })?;
-    let fresh_scope = PruneScope {
-        identity: scope.identity,
-        repo_path: scope.repo_path,
-        records: &fresh,
-        target: scope.target,
-    };
-    let fresh_record = fresh
-        .iter()
-        .find(|record| record.directory_id == candidate.directory_id)
-        .ok_or_else(|| {
-            Rejection::new(
-                "registry_record_missing",
-                "the candidate's registry record is gone after the moves",
-            )
-        })?;
-    source.invalidate(scope.repo_path, &fresh_record.issue_numbers());
-    let classified =
-        classify_local_closure(runner, &fresh_scope, source, fresh_record, attestations);
-    match &classified.disposition {
-        PruneDisposition::Removable => {}
-        _ => return Err(classification_rejection(&classified)),
-    }
-    let associated = associated_sessions(&classified);
-    verify_family_after_move(api, scope, candidate, &associated)?;
-    Ok(classified.cache)
-}
-
-/// The mandatory fresh family verification after the moves.
-///
-/// It reads the current occupancy and running state and never moves a
-/// session: a directory that still hosts one of the family's sessions, or
-/// one a running session occupies, is kept. The evidence is always read
-/// afresh here; no earlier assessment is carried into it.
-fn verify_family_after_move(
-    api: &dyn HostApi,
-    scope: &PruneScope<'_>,
-    candidate: &DirectoryCandidate,
-    associated: &[String],
-) -> Result<(), Rejection> {
-    if let FamilyOutcome::Keep(reason) = sessions::finalize_family(
-        api,
-        CleanupMode::Verify,
-        scope.target,
-        &candidate.canonical_path,
-        associated,
-        None,
-    ) {
-        return Err(Rejection::new("session_family", reason));
-    }
-    Ok(())
 }
 
 #[allow(clippy::too_many_arguments)]
