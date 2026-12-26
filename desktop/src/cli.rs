@@ -1,7 +1,7 @@
 use serde_json::Value;
 use std::{
     env,
-    io::Read,
+    io::{Read, Write},
     path::PathBuf,
     process::{Command, Stdio},
     sync::{
@@ -52,22 +52,51 @@ pub enum Data {
     },
 }
 
+#[cfg(windows)]
+fn windows_install_dir(home: &std::path::Path) -> Option<PathBuf> {
+    let local = env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .unwrap_or_else(|| home.join("AppData/Local"));
+    let root = local.ancestors().last()?;
+    let relative = local.strip_prefix(root).ok()?;
+    if relative
+        .components()
+        .any(|c| !matches!(c, std::path::Component::Normal(_)))
+    {
+        return None;
+    }
+    Some(
+        root.canonicalize()
+            .ok()?
+            .join(relative)
+            .join("Programs/phasegent-cli"),
+    )
+}
+
 fn installed() -> Option<PathBuf> {
     let cwd = env::current_dir().ok()?.canonicalize().ok()?;
-    let home = env::home_dir()?;
-    let mut dirs = vec![home.join(".cargo/bin"), home.join(".local/bin")];
-    #[cfg(unix)]
-    dirs.extend(["/usr/local/bin", "/usr/bin", "/opt/homebrew/bin"].map(PathBuf::from));
+    let home = env::home_dir()
+        .filter(|p| p.is_absolute())?
+        .canonicalize()
+        .ok()?;
+    let executable = format!("phasegent{}", env::consts::EXE_SUFFIX);
+    let dirs = [home.join(".cargo/bin"), home.join(".local/bin")].into_iter();
     #[cfg(windows)]
-    dirs.push(home.join("AppData/Local/Programs/phasegent-cli"));
-    dirs.into_iter()
-        .filter(|p| p.is_absolute())
-        .filter_map(|p| {
-            p.join(format!("phasegent{}", env::consts::EXE_SUFFIX))
-                .canonicalize()
-                .ok()
-        })
-        .find(|p| p.is_file() && !p.starts_with(&cwd))
+    let dirs = dirs.chain(windows_install_dir(&home));
+    let user = dirs.map(|dir| dir.join(&executable)).find(|path| {
+        (cwd == home || !path.starts_with(&cwd))
+            && path.is_file()
+            && path.canonicalize().is_ok_and(|resolved| resolved == *path)
+    });
+    #[cfg(unix)]
+    let user = user.or_else(|| {
+        ["/usr/local/bin", "/usr/bin", "/opt/homebrew/bin"]
+            .into_iter()
+            .filter_map(|dir| PathBuf::from(dir).join(&executable).canonicalize().ok())
+            .find(|p| p.is_file() && !p.starts_with(&cwd))
+    });
+    user
 }
 
 const INVALID: &str = "数据格式异常，请检查 CLI 版本";
@@ -108,12 +137,32 @@ pub fn load(request: ReadRequest, cancel: Arc<AtomicBool>) -> Result<Data, &'sta
             cmd.args(["issue", "get", &number.to_string()]);
         }
     }
+    decode(request, run(cmd, None, &cancel)?).ok_or(INVALID)
+}
+
+pub mod setup;
+pub const DENIED: &str = "权限不足，请从非托管的个人会话启动";
+fn run(
+    mut cmd: Command,
+    input: Option<String>,
+    cancel: &AtomicBool,
+) -> Result<Value, &'static str> {
     let mut child = cmd
-        .stdin(Stdio::null())
+        .stdin(if input.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
         .stderr(Stdio::null())
         .stdout(Stdio::piped())
         .spawn()
         .map_err(|_| FAILED)?;
+    let sent = input.is_none_or(|token| {
+        child
+            .stdin
+            .take()
+            .is_some_and(|mut pipe| pipe.write_all(token.as_bytes()).is_ok())
+    });
     let output = child.stdout.take().ok_or(FAILED)?;
     let reader = thread::spawn(move || {
         let mut bytes = Vec::new();
@@ -125,7 +174,8 @@ pub fn load(request: ReadRequest, cancel: Arc<AtomicBool>) -> Result<Data, &'sta
     let start = Instant::now();
     loop {
         match child.try_wait() {
-            Ok(Some(status)) if !status.success() => return Err(FAILED),
+            Ok(Some(status)) if status.code() == Some(3) => return Err(DENIED),
+            Ok(Some(status)) if !status.success() || !sent => return Err(FAILED),
             Ok(Some(_)) if reader.is_finished() => break,
             Ok(_)
                 if !cancel.load(Ordering::Relaxed) && start.elapsed() < Duration::from_secs(45) =>
@@ -140,8 +190,10 @@ pub fn load(request: ReadRequest, cancel: Arc<AtomicBool>) -> Result<Data, &'sta
         }
     }
     let bytes = reader.join().map_err(|_| FAILED)?.map_err(|_| FAILED)?;
-    let value = serde_json::from_slice(&bytes).map_err(|_| INVALID)?;
-    decode(request, value).ok_or(INVALID)
+    if bytes.len() == 8 * 1024 * 1024 {
+        return Err(INVALID);
+    }
+    serde_json::from_slice(&bytes).map_err(|_| INVALID)
 }
 
 fn task(v: &Value) -> Option<Task> {

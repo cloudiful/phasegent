@@ -1,4 +1,6 @@
 mod cli;
+mod setup;
+use setup::{Screen, Setup};
 mod view;
 
 use cli::{Data, Entry, Page, ReadRequest};
@@ -17,6 +19,7 @@ struct Job {
 }
 
 struct Workspace {
+    setup: Setup,
     directory: String,
     trees: bool,
     draft: TextEdit,
@@ -35,6 +38,7 @@ struct Workspace {
 impl Workspace {
     fn new() -> Self {
         Self {
+            setup: Setup::new(),
             directory: std::env::current_dir()
                 .map(|p| {
                     p.file_name()
@@ -145,8 +149,8 @@ fn main() {
     spec.min_size = Some((600., 420.));
     spec.setup = Some(|s, wake| {
         s.wake = Some(wake);
-        s.browse(1);
+        s.start_setup(cli::setup::Action::Detect);
     });
-    spec.poll = Some(|s, _, _| s.poll());
+    spec.poll = Some(|s, _, _| s.poll_setup() || s.poll());
     rune::run(spec);
 }
