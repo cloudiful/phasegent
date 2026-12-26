@@ -1,6 +1,9 @@
 use super::*;
 use crate::cli::setup::*;
-use cloudiful_ui::secure_field;
+use cloudiful_ui::{
+    BadgeTone, badge, heading, info_button, secure_field, selection_card, settings_row, space,
+    stepper,
+};
 
 impl View<'_> {
     fn note(&self, value: impl Into<String>) -> El {
@@ -33,30 +36,23 @@ impl View<'_> {
     fn read_only(&self) -> El {
         let open = self.s.setup.show_read_only_help;
         row()
-            .key("read-only")
-            .gap(6.)
             .items_center()
-            .h(26.)
-            .role("button")
-            .label(if open {
-                "收起只读说明"
-            } else {
-                "查看只读说明"
-            })
-            .focusable(true)
-            .focus_ring(2., 2., self.t.accent)
-            .press_on_return()
-            .on_press(|s: &mut Workspace| {
-                s.setup.show_read_only_help = !s.setup.show_read_only_help
-            })
+            .gap(space::XS)
             .child(self.hint("只读"))
             .child(
-                el().w(18.)
-                    .h(18.)
-                    .radius(self.t.radius_pill)
-                    .fill(self.t.active)
-                    .center()
-                    .child(self.label(if open { "×" } else { "i" }, 12., 700., self.t.accent)),
+                info_button(
+                    "read-only",
+                    if open {
+                        "收起只读说明"
+                    } else {
+                        "查看只读说明"
+                    },
+                    open,
+                )
+                .on_press(|s: &mut Workspace| {
+                    s.setup.show_read_only_help = !s.setup.show_read_only_help
+                })
+                .build(&self.k),
             )
     }
     fn progress(&self) -> El {
@@ -64,28 +60,7 @@ impl View<'_> {
             self.s.setup.screen,
             Screen::Tools | Screen::Preview | Screen::Review
         );
-        let mut steps = row().gap(12.);
-        for (second, name) in [(false, "1   选择任务平台"), (true, "2   选择开发工具")]
-        {
-            let active = tools == second;
-            steps = steps.child(
-                col()
-                    .grow(1.)
-                    .gap(7.)
-                    .child(self.label(
-                        name,
-                        if self.compact { 16. } else { 18. },
-                        650.,
-                        if active { self.t.accent } else { self.t.muted },
-                    ))
-                    .child(el().h(3.).radius(self.t.radius_sm).fill(if active {
-                        self.t.accent
-                    } else {
-                        self.t.line
-                    })),
-            );
-        }
-        steps
+        stepper(["选择任务平台", "选择开发工具"], usize::from(tools)).build(&self.k)
     }
     fn panel(&self) -> El {
         let s = &self.s.setup;
@@ -103,9 +78,10 @@ impl View<'_> {
             self.line()
                 .padding(padding)
                 .child(self.label("Phasegent", 18., 700., self.t.ink));
-        let mut root = col().on_key_preview(|s: &mut Workspace, event, _| {
+        let mut root = col().on_key_preview(|s: &mut Workspace, event, tx| {
             if s.setup.show_read_only_help && event.key == rune::Key::Escape {
                 s.setup.show_read_only_help = false;
+                tx.focus("read-only", true);
                 return true;
             }
             false
@@ -164,7 +140,7 @@ impl View<'_> {
             .gap(if self.compact { 8. } else { 12. })
             .scroll(ScrollSpec::default());
         if !s.guide || !matches!(s.screen, Screen::Platform | Screen::Tools) {
-            body = body.child(self.label(title, 20., 650., self.t.ink));
+            body = body.child(text(title).font(heading(&self.k)).color(self.t.ink));
         }
         if let Some(error) = s.error {
             body = body.child(
@@ -234,31 +210,15 @@ impl View<'_> {
         for (f, name) in [(false, "本机 · Local"), (true, "Forgejo 仓库")] {
             let selected = f == s.forgejo;
             choices = choices.child(
-                self.line()
-                    .grow(1.)
-                    .min_w(0.)
-                    .shrink()
-                    .padding(if self.compact { 10. } else { 14. })
-                    .key(name)
-                    .role("button")
-                    .label(format!("{name}{}", if selected { "，已选" } else { "" }))
-                    .focusable(true)
-                    .focus_ring(2., 0., self.t.accent)
-                    .press_on_return()
-                    .fill(if selected { self.t.active } else { self.t.side })
-                    .radius(self.t.radius)
-                    .on_press(move |s: &mut Workspace| {
+                selection_card(name, name, selected)
+                    .on_select(move |s: &mut Workspace, _| {
                         if s.setup.forgejo != f {
                             s.setup.choose(f)
                         }
                     })
-                    .child(self.label(name, 15., 600., self.t.ink).grow(1.))
-                    .child(self.label(
-                        if selected { "已选" } else { "" },
-                        13.,
-                        600.,
-                        self.t.accent,
-                    )),
+                    .build(&self.k)
+                    .min_w(0.)
+                    .shrink(),
             );
         }
         body = body.child(choices);
@@ -425,17 +385,14 @@ impl View<'_> {
                 continue;
             }
             let status = report.slots[i];
+            let tone = match status {
+                Status::Current => BadgeTone::Success,
+                Status::Missing => BadgeTone::Neutral,
+                Status::Stale | Status::Incomplete | Status::Unknown => BadgeTone::Warning,
+            };
             let mut line = self
                 .line()
-                .padding(8.)
-                .fill(if s.plan[i].is_some() {
-                    self.t.active
-                } else {
-                    self.t.side
-                })
-                .radius(self.t.radius)
-                .child(self.note(slot.name).grow(1.))
-                .child(self.hint(status.label()));
+                .child(badge(status.label(), tone).build(&self.k));
             for change in [Change::Install, Change::Remove] {
                 if !change.allowed(i, status) {
                     continue;
@@ -454,7 +411,17 @@ impl View<'_> {
                     .build(&self.k),
                 );
             }
-            body = body.child(line);
+            body = body.child(
+                settings_row(slot.name, line)
+                    .build(&self.k)
+                    .padding(space::SM)
+                    .fill(if s.plan[i].is_some() {
+                        self.t.active
+                    } else {
+                        self.t.side
+                    })
+                    .radius(self.t.radius),
+            );
         }
         if preview {
             body.child(
