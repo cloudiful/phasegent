@@ -3,7 +3,7 @@
 [English](README.md)
 
 `phasegent` 是一个命令行工具，用来跟踪 issue，并将它们与 Git 分支和工作树关联。
-你可以独立使用，也可以让 OpenCode 智能体通过结构化记录共享进度和评审结果。
+你可以独立使用，也可以配合 OpenCode、Pi、Claude Code 或 Codex CLI 使用。
 
 ## 安装
 
@@ -43,15 +43,17 @@ phasegent --provider redmine admin auth setup --api-base https://redmine.example
 只有人类操作员可以运行 `admin` 命令。凭据以明文保存在
 [phasegent.jsonc](docs/config-file.md) 中，请勿分享该文件。
 
-## 配合 OpenCode 使用
+## 智能体集成
 
-插件负责管理会话使用的工作树，`phasegent` 技能提供任务跟踪流程和角色指引。
-如需仅在当前仓库副本中安装，请为两条命令分别加上 `--project`。
+使用 OpenCode、Pi 或 Codex CLI 时，先在可信终端中运行 `phasegent skill install`。
+共享技能只提供操作指引，不授予权限。
 
-```sh
-phasegent plugin install
-phasegent skill install
-```
+| 工具 | 支持的能力 | 入门用法 |
+| --- | --- | --- |
+| OpenCode | 按角色分派任务、发布结构化记录、管理会话工作树 | 运行 `phasegent plugin install`。如需仅在当前项目安装，为两条安装命令分别加上 `--project`。 |
+| [Pi](skills/phasegent/references/pi.md) | 只读访问跟踪服务，经用户确认后应用本地改动 | 运行 `phasegent plugin install --host pi` 全局安装扩展，再在 Pi 中执行 `/reload` 和 `/phasegent authorize`。 |
+| Claude Code | 仅在明确指定的项目范围内提供调研、规划或评审建议 | 用 `claude --plugin-dir /absolute/path/to/phasegent/assets/claude` 加载可信源码中的插件，试用 `/phasegent:plan`。 |
+| [Codex CLI](skills/phasegent/references/codex.md) | 离线分析 issue，不实时访问跟踪服务，也不具备已验证的角色 | 用 `$phasegent` 提供经你审阅、脱敏并确认可分享的 issue 快照。 |
 
 ## 帮助
 

@@ -3,8 +3,7 @@
 [简体中文](README.zh-CN.md)
 
 `phasegent` is a CLI for tracking issues and linking them to Git branches and
-worktrees. Use it on your own or with OpenCode agents that share structured
-progress updates and review results.
+worktrees. Use it on its own or with OpenCode, Pi, Claude Code or Codex CLI.
 
 ## Install
 
@@ -46,16 +45,17 @@ phasegent --provider redmine admin auth setup --api-base https://redmine.example
 Only human operators can run `admin` commands. Keep
 [phasegent.jsonc](docs/config-file.md) private: it stores credentials in plain text.
 
-## Use with OpenCode
+## Agent integrations
 
-Install the plugin for session worktree management and the `phasegent` skill
-for tracking and role instructions. Add `--project` to each command to install
-only in the current checkout.
+For OpenCode, Pi and Codex CLI, run `phasegent skill install` in a trusted terminal
+first. The shared skill provides instructions, not permissions.
 
-```sh
-phasegent plugin install
-phasegent skill install
-```
+| Host | Capabilities | Get started |
+| --- | --- | --- |
+| OpenCode | Role-based delegation, structured records and session worktrees | Run `phasegent plugin install`. For project-only setup, add `--project` to both install commands. |
+| [Pi](skills/phasegent/references/pi.md) | Read-only tracker access and user-approved local changes | Run `phasegent plugin install --host pi` globally, then `/reload` and `/phasegent authorize` in Pi. |
+| Claude Code | Advice only: explore, plan or review within an explicit project scope | From a trusted checkout, load `claude --plugin-dir /absolute/path/to/phasegent/assets/claude` and try `/phasegent:plan`. |
+| [Codex CLI](skills/phasegent/references/codex.md) | Offline issue analysis without live access or a verified role | Invoke `$phasegent` with an issue snapshot you have reviewed, redacted and approved for sharing. |
 
 ## Help
 
