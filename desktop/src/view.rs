@@ -123,7 +123,7 @@ impl View<'_> {
     }
 
     fn filters(&self) -> El {
-        let mut bar = row()
+        let bar = row()
             .padding(12.)
             .items_center()
             .gap(8.)
@@ -145,24 +145,28 @@ impl View<'_> {
                     .on_press(Workspace::search)
                     .build(&self.k),
             );
-        for (state, name) in [("open", "未关闭"), ("closed", "已关闭"), ("all", "全部")] {
-            bar = bar.child(
-                (if state == self.s.filter {
-                    primary(name)
-                } else {
-                    secondary(name)
-                })
-                .key(state)
-                .on_press(move |s: &mut Workspace| {
-                    if s.filter != state {
-                        s.filter = state;
-                        s.browse(1);
-                    }
-                })
-                .build(&self.k),
-            );
-        }
-        bar
+        const STATES: [(&str, &str); 3] =
+            [("open", "未关闭"), ("closed", "已关闭"), ("all", "全部")];
+        let selected = STATES
+            .iter()
+            .position(|&(state, _)| state == self.s.filter)
+            .unwrap_or(STATES.len());
+        bar.child(
+            cloudiful_ui::segmented_control(
+                "task-state",
+                "任务状态",
+                &STATES.map(|(_, name)| name),
+                selected,
+            )
+            .on_pick(|s: &mut Workspace, i, _| {
+                let state = STATES[i].0;
+                if s.filter != state {
+                    s.filter = state;
+                    s.browse(1);
+                }
+            })
+            .build(&self.k),
+        )
     }
 
     fn warning(&self, stale: bool, partial: bool) -> El {
