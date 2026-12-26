@@ -29,3 +29,4 @@ gen/
 /.cache/ai/
 # Playwright CLI output (may contain credentials)
 .playwright-cli/
+/desktop/target/

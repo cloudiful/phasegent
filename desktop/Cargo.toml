@@ -1,0 +1,11 @@
+[package]
+name = "phasegent-desktop"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+cloudiful-ui = { git = "https://github.com/cloudiful/ui", branch = "main" }
+rune = { git = "https://github.com/anomalyco/rune.git", branch = "dev" }
+rune-kit = { git = "https://github.com/anomalyco/rune.git", branch = "dev", default-features = false }
+serde_json = "1.0.157"
