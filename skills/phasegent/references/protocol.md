@@ -65,8 +65,9 @@ Load it when one of these is true:
 Pick exactly one before work starts; the artifact owns goal, constraints,
 acceptance criteria, phases, and decisions. A delegation prompt carries the
 issue number and adds only what the artifact cannot carry — the marker, the
-attempt/round, a safety-boundary or allowlist delta (including the `git restore`
-allowlist), and comment authorization. The child reads the artifact and this
+attempt/round, the verified baseline, a safety-boundary or allowlist delta
+(including the `git restore` allowlist), and comment authorization.
+The child reads the artifact and this
 skill for the rest; never restate the mechanism, the plan, or the worktree path.
 The provider always comes from user config; this skill never picks one.
 
@@ -288,11 +289,9 @@ same goal amend the original plan and run fresh final verification and review
 over the changed scope without reducing required final coverage; an
 independently new goal creates a separate issue only when warranted. Missing
 authorization or ambiguous intent is `BLOCKED`, never a mechanical exception.
-Delivery and closure follow the orchestrator's portable policy: authorized
-delivery is committed, pushed, and proposed without closing an issue whose PR is
-still open; a task without delivery authorization closes with an explicit
-`not committed / not published` result, and later authorized delivery appends to
-the same original issue.
+Tracking mode sets the verification burden, not Git authority. For both
+`INLINE` and tracked implementation the broker-confirmed orchestrator follows
+`references/orchestrator.md` for preflight, delivery defaults and closure.
 
 ## Bounded parallelism (serial by default)
 
