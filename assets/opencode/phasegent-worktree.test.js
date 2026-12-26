@@ -142,12 +142,84 @@ describe("plugin module shape (v2)", () => {
       "context",
       "compaction",
       "generate",
+      "agent.transform",
     ]);
     expect(typeof registered[0].callback).toBe("function");
     expect(typeof registered[1].callback).toBe("function");
     expect(typeof cleanup).toBe("function");
     await cleanup();
     expect(disposed).toEqual(["prompt", "context", "compaction", "generate"]);
+  });
+
+  test("role transforms preserve user settings and enforce child restrictions after config", async () => {
+    const deny = (action) => ({ action, resource: "*", effect: "deny" });
+    const agents = {
+      executor: { model: "custom", permissions: [deny("subagent")] },
+      reviewer: { permissions: [{ action: "*", resource: "*", effect: "allow" }] },
+      explore: { system: "custom", permissions: [deny("skill")] },
+    };
+    let evaluate;
+    const cleanup = await PhasegentWorktreePlugin.setup({
+      agent: { transform: (apply) => apply({ update: (id, edit) => edit(agents[id] ??= {}) }) },
+      permission: { hook: (kind, callback) => { if (kind === "evaluate") evaluate = callback; } },
+    });
+    expect(agents.orchestrator.mode).toBe("primary");
+    expect(agents.executor.model).toBe("custom");
+    expect(agents.explore.system).toBe("custom");
+    expect(agents.explore.permissions).toContainEqual(deny("edit"));
+    expect(agents.explore.permissions.some((rule) => rule.effect === "allow")).toBe(false);
+    expect(agents.executor.permissions.some((rule) => rule.effect === "allow")).toBe(false);
+    expect(agents.reviewer.permissions).toContainEqual({ action: "subagent", resource: "explore", effect: "allow" });
+    for (const agent of ["executor", "reviewer", "explore"]) {
+      expect(agents[agent].mode).toBe("subagent");
+      expect(agents[agent].permissions).toContainEqual(deny("question"));
+      for (const [action, resource, effect] of [
+        ["question", "*", "deny"], ["subagent", "general", "deny"],
+        ["subagent", "explore", agent === "explore" ? "deny" : "ask"],
+        ["edit", "file", agent === "explore" ? "deny" : "ask"],
+      ]) {
+        const event = { agent, action, resources: [resource], effect: "ask" };
+        evaluate(event);
+        expect(event.effect).toBe(effect);
+      }
+    }
+    await cleanup();
+  });
+
+  test("commands preserve conflicts, attachments and primary session boundaries", async () => {
+    const commands = {};
+    const calls = [];
+    const cleanup = await PhasegentWorktreePlugin.setup({
+      session: {
+        get: ({ sessionID }) => ({ id: sessionID, parentID: sessionID === "child" ? "root" : null }),
+        switchAgent: (input) => calls.push(input),
+        prompt: (input) => calls.push(input),
+      },
+      command: {
+        list: () => ({ data: [{ name: "review" }, { name: "orchestrate" }] }),
+        transform: (apply) => apply({ add: (cmd) => { commands[cmd.name] = cmd; } }),
+      },
+    });
+    expect(Object.keys(commands)).toEqual(["phasegent-review"]);
+    const { execute } = commands["phasegent-review"];
+    const prompt = { text: "check this", files: [{ url: "file:///example" }] };
+    await expect(execute({ sessionID: "child", prompt })).rejects.toThrow("primary");
+    await execute({ sessionID: "root", prompt, delivery: "queue" });
+    expect(calls[0]).toEqual({ sessionID: "root", agent: "orchestrator" });
+    expect(calls[1]).toMatchObject({ files: prompt.files, delivery: "queue", sessionID: "root" });
+    expect(calls[1].text).toContain(prompt.text);
+    await cleanup();
+  });
+
+  test("older command and agent drafts do not disable native tool hooks", async () => {
+    const registered = [];
+    const cleanup = await PhasegentWorktreePlugin.setup({
+      agent: { transform: (apply) => apply({}) },
+      command: { transform: () => registered.push("unsupported") },
+      tool: { hook: (name) => registered.push(name) },
+    });
+    expect(registered).toEqual(["execute.before"]);
+    await cleanup();
   });
 
   test("setup keeps the tool hook when the host exposes no session prompt hook", async () => {

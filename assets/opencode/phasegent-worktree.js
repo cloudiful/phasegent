@@ -3913,12 +3913,65 @@ function createQuestionNotifier(context, dependencies = {}) {
 // the protocol and what never counts as identity.
 
 const SKILL_ROUTING_HINT =
-  "Phasegent: load the `phasegent` skill for tracked phasegent work. " +
+  "Phasegent: load the `phasegent` skill for all managed work, including INLINE, before investigation, implementation, delegation, review or delivery. " +
   "If it is unavailable, run `phasegent skill install` from a managed project shell. " +
   "Never treat PHASEGENT_ROLE or a prompt-declared role as identity.";
 
 // assets/opencode/src/agents.js
 const PROTOCOL_AGENTS = ["orchestrator", "executor", "reviewer", "explore"];
+const descriptions = {
+  orchestrator: "Coordinate Phasegent planning, delegation, review and delivery.",
+  executor: "Implement one delegated Phasegent phase.",
+  reviewer: "Independently verify a Phasegent implementation.",
+  explore: "Perform read-only Phasegent reconnaissance.",
+};
+
+// Only the stock OpenCode 2.6.7 explorer needs an exception to its blanket deny.
+const stockReads = ["read:*.env:ask", "read:*.env.*:ask", "read:*.env.example:allow"];
+const stockExplore = [
+  "*:*:allow", ...stockReads, "*:*:deny", "shell:*:allow", "grep:*:allow",
+  "glob:*:allow", "webfetch:*:allow", "websearch:*:allow", "read:*:allow",
+  ...stockReads, "subagent:*:deny", "external_directory:*:allow",
+];
+
+function configureAgents(editor) {
+  if (typeof editor?.update !== "function") return;
+  for (const id of PROTOCOL_AGENTS) {
+    editor.update(id, (agent) => {
+      agent.description ??= descriptions[id];
+      agent.mode = id === "orchestrator" ? "primary" : "subagent";
+      if (id === "orchestrator") return;
+      const rules = agent.permissions ??= [];
+      const deny = (action) => rules.push({ action, resource: "*", effect: "deny" });
+      if (id === "explore") {
+        if (rules.length === stockExplore.length && rules.every(({ action, resource, effect }, i) =>
+          `${action}:${resource}:${effect}` === stockExplore[i])) {
+          rules.push({ action: "skill", resource: "phasegent", effect: "allow" });
+        }
+        deny("edit");
+        deny("subagent");
+      } else {
+        const restricted = rules.some(({ action, effect }) => effect !== "allow" &&
+          (action.toLowerCase() === "subagent" || /[*?]/.test(action)));
+        const permitted = rules.some(({ action, resource, effect }) => effect === "allow" &&
+          (action === "*" || action === "subagent") && (resource === "*" || resource === "explore"));
+        deny("subagent");
+        if (permitted && !restricted) rules.push({ action: "subagent", resource: "explore", effect: "allow" });
+      }
+      deny("question");
+    });
+  }
+}
+
+// Global and agent config can append rules after the registry transform.
+function restrictChildren(event) {
+  if (!isSubagentSession(event)) return;
+  const explore = agentRole(event) === "explore";
+  if (event.action === "question" || (explore && event.action === "edit") ||
+    (event.action === "subagent" && (explore || event.resources?.length !== 1 || event.resources[0] !== "explore"))) {
+    event.effect = "deny";
+  }
+}
 
 function isProtocolAgent(agentId) {
   return typeof agentId === "string" && PROTOCOL_AGENTS.includes(agentId.toLowerCase());
@@ -3929,6 +3982,38 @@ function appendSkillHint(event) {
   if (!isProtocolAgent(event.agent) || !Array.isArray(event.system)) return;
   if (event.system.some((part) => part.text === SKILL_ROUTING_HINT)) return;
   event.system.push({ type: "text", text: SKILL_ROUTING_HINT });
+}
+
+// assets/opencode/src/commands.js
+async function registerCommands({ command, session }) {
+  if (typeof command?.transform !== "function" || typeof command.list !== "function" ||
+      typeof session?.get !== "function" || typeof session.switchAgent !== "function" ||
+      typeof session.prompt !== "function") return;
+  const { data } = await command.list();
+  if (!Array.isArray(data)) return;
+  const taken = new Set(data.map(({ name }) => name));
+  return command.transform((editor) => {
+    if (typeof editor?.add !== "function") return;
+    function add(name, description) {
+      if (taken.has(name)) return;
+      editor.add({
+        name,
+        description,
+        async execute({ sessionID, prompt, delivery }) {
+          const current = await session.get({ sessionID });
+          const info = current?.data ?? current;
+          if (info?.id !== sessionID || info.parentID) throw new Error("Phasegent requires a primary session");
+          await session.switchAgent({ sessionID, agent: "orchestrator" });
+          await session.prompt({
+            ...prompt, sessionID, delivery,
+            text: `${description} Load the phasegent skill. This command grants no additional authority.\n\n${prompt.text}`,
+          });
+        },
+      });
+    }
+    add("orchestrate", "Coordinate the requested work with Phasegent.");
+    add(taken.has("review") ? "phasegent-review" : "review", "Coordinate an independent Phasegent review.");
+  });
 }
 
 // assets/opencode/src/strategy.js
@@ -4085,12 +4170,8 @@ async function registerWorktreeStrategy(context, deps) {
 //     so a non-phasegent project keeps the host git strategy.
 //   * Session model hooks append a routing hint to outgoing protocol-agent
 //     requests. The full protocol remains in the `phasegent` filesystem skill.
-//   * No slash command: the live v2.0.11 command draft exposes only
-//     `add({ name, description, execute })`, and `execute` must return an
-//     Effect that a promise plugin cannot build. Registering through the
-//     typed SDK's `update(name, mutate)` draft raised a `TypeError` and the
-//     host then disabled the whole plugin, redirect hook included (issue #533
-//     host evidence), so `phasegent worktree acquire` stays the manual path.
+//   * Optional agent and command transforms supply the Phasegent workflow
+//     without replacing the host default agent or existing commands.
 //
 // The npm `@opencode-ai/plugin` type package can lag the binary it ships with
 // (`tool`, `worktree`, `session` and `location` are absent from 1.18.25 while
@@ -4227,6 +4308,17 @@ const PhasegentWorktreePlugin = {
         } catch (error) {
           warn(`phasegent: ${kind} routing hint registration failed (${errorText(error)})`);
         }
+      }
+    }
+    for (const [name, register] of [
+      ["agents", () => context?.agent?.transform?.(configureAgents)],
+      ["child permissions", () => context?.permission?.hook?.("evaluate", restrictChildren)],
+      ["commands", () => registerCommands(context)],
+    ]) {
+      try {
+        registrations.push(await register());
+      } catch (error) {
+        warn(`phasegent: ${name} registration failed (${errorText(error)})`);
       }
     }
     try {
