@@ -392,28 +392,15 @@ impl IssueStateSource for TimedIssueStateSource<'_> {
 pub(crate) struct TimedOpenCodeApi<'a> {
     inner: &'a dyn OpenCodeApi,
     timing: &'a TimingStats,
-    preview: std::cell::OnceCell<Result<Vec<LocatedSession>, ApiError>>,
 }
 
 impl<'a> TimedOpenCodeApi<'a> {
     pub(crate) fn new(inner: &'a dyn OpenCodeApi, timing: &'a TimingStats) -> Self {
-        Self {
-            inner,
-            timing,
-            preview: Default::default(),
-        }
+        Self { inner, timing }
     }
 }
 
 impl OpenCodeApi for TimedOpenCodeApi<'_> {
-    fn preview_listing(&self) -> Option<Result<Vec<LocatedSession>, ApiError>> {
-        Some(
-            self.preview
-                .get_or_init(|| crate::worktree::host::all_sessions(self))
-                .clone(),
-        )
-    }
-
     fn session_batch(&self, ids: &[String]) -> Vec<crate::worktree::opencode::SessionRead> {
         for _ in ids {
             self.timing

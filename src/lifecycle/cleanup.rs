@@ -107,13 +107,6 @@ pub(crate) enum CleanupMode {
     /// `issue close`: may request a move for the closing session and for the
     /// idle members of its session family.
     Close,
-    /// `worktree prune --remove`: may request a move for the idle members of
-    /// the candidate's session family. There is no running exemption here.
-    Prune,
-    /// `worktree prune --dryrun`: the read-only preview of the removal
-    /// stage. It probes the same occupancy and lineage evidence and reports
-    /// what the removal would do, but it never moves anything.
-    Preview,
     /// `issue sync` clean mode: occupancy is checked, sessions are never
     /// moved, so a directory the close could not release stays until a
     /// later pass finds it free.
@@ -132,7 +125,7 @@ impl CleanupMode {
     /// Whether this pass may relocate an idle member of the candidate's
     /// session family out of it. Only the close and prune chains may.
     pub(crate) fn may_move_sessions(self) -> bool {
-        matches!(self, Self::Close | Self::Prune | Self::Acquire)
+        matches!(self, Self::Close | Self::Acquire)
     }
 
     /// Whether this pass reads the connected service's running-session set.

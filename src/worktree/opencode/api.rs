@@ -116,19 +116,11 @@ impl From<String> for ApiError {
 
 /// The injectable API surface the cleanup drives.
 pub(crate) trait OpenCodeApi {
-    fn inventory(&self) -> Option<&dyn Inventory> {
-        None
-    }
-
     /// `GET /api/session/{id}`.
     fn session(&self, id: &str) -> Result<LocatedSession, ApiError>;
 
     fn session_batch(&self, ids: &[String]) -> Vec<SessionRead> {
         ids.iter().map(|id| timed_read(self, id)).collect()
-    }
-
-    fn preview_listing(&self) -> Option<Result<Vec<LocatedSession>, ApiError>> {
-        None
     }
 
     /// `GET /api/session?[directory=...]&cursor=...`; no `directory`
@@ -212,8 +204,6 @@ impl Default for ProcessOpenCodeApi {
 }
 
 pub(crate) trait Inventory: Sync {
-    fn projects(&self) -> Result<String, ApiError>;
-    fn worktrees(&self, id: &str) -> Result<String, ApiError>;
     fn refresh(&self, id: &str) -> Result<(), ApiError>;
 }
 
@@ -251,10 +241,6 @@ impl OpenCodeApi for ProcessOpenCodeApi {
             reads
         })
     }
-    fn inventory(&self) -> Option<&dyn Inventory> {
-        Some(self)
-    }
-
     fn session(&self, id: &str) -> Result<LocatedSession, ApiError> {
         let body = self.get("session.get", &[("sessionID", id.to_owned())])?;
         parse_session_get(&body)
@@ -325,14 +311,6 @@ impl OpenCodeApi for ProcessOpenCodeApi {
 }
 
 impl Inventory for ProcessOpenCodeApi {
-    fn projects(&self) -> Result<String, ApiError> {
-        self.get("project.list", &[])
-    }
-
-    fn worktrees(&self, id: &str) -> Result<String, ApiError> {
-        self.get("worktree.list", &[("projectID", id.to_owned())])
-    }
-
     fn refresh(&self, id: &str) -> Result<(), ApiError> {
         let data = serde_json::json!({"projectID": id}).to_string();
         let output = run_bounded(

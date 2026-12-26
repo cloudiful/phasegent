@@ -46,8 +46,7 @@ pub(crate) use probe::{ProbeJson, build_probe};
 #[allow(unused_imports)]
 pub(crate) use prune::{
     DirectoryCandidate, PruneAction, PruneAggregate, PruneDisposition, PruneMode, PruneRepoOutcome,
-    PruneScope, PruneSummary, PruneTotals, execute_prune_with_source, prune_pass,
-    prune_pass_with_policy, render_text,
+    PruneScope, PruneSummary, PruneTotals, execute_prune_with_source, prune_pass, render_text,
 };
 
 #[allow(dead_code)]

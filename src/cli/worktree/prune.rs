@@ -33,8 +33,6 @@ use crate::cli::{print_json, structured_error};
 use crate::command::PruneSelection;
 use crate::infra::diag_log::{self, DiagLogger, EventKind, RunCounts};
 use crate::infra::storage::Storage;
-use crate::lifecycle::cleanup::TargetResolver;
-use crate::lifecycle::cleanup::wait::{MoveBudget, MovePolicy};
 use crate::output::context::OutputMode;
 use crate::policy::Role;
 use crate::worktree::host::production;
@@ -61,7 +59,7 @@ pub(crate) use crate::cli::issue_closure::{
 };
 pub(crate) use worktrees::{
     DirectoryCandidate, PruneAction, PruneDisposition, PruneMode, PruneOutcome, PruneScope,
-    PruneStage, PruneSummary, prune_pass, prune_pass_with_policy,
+    PruneStage, PruneSummary, prune_pass,
 };
 
 use self::timing::{TimedIssueStateSource, TimedOpenCodeApi};
@@ -328,7 +326,11 @@ pub(super) fn execute_prune(
     // The diagnostic logger is opened before the scope is read, so a run that
     // fails early still leaves its boundary. It is best effort: a missing or
     // unwritable log directory costs the events, never the cleanup.
-    let logger = diag_log::DiagLogger::open(diag_mode(dry_run), diag_warning).map(Rc::new);
+    let logger = if dry_run {
+        None
+    } else {
+        diag_log::DiagLogger::open(diag_mode(dry_run), diag_warning).map(Rc::new)
+    };
     if let Some(logger) = &logger {
         logger.event(EventKind::RunStart).write();
     }
@@ -410,7 +412,6 @@ fn execute_prune_pass(
     logger: Option<Rc<DiagLogger>>,
 ) -> i32 {
     let started = Instant::now();
-    let move_budget = MoveBudget::new();
     // The timing sink belongs to this invocation alone: no global, no shared
     // state, and nothing that outlives the pass.
     let timing = match &logger {
@@ -458,14 +459,7 @@ fn execute_prune_pass(
         }
     }
 
-    let mut inventory = if selection.is_selected() || selection.is_absent_only() {
-        inventory::Pass::restricted()
-    } else {
-        inventory::Pass::default()
-    };
-    let filter = explicit_scope.as_ref().map(|scope| match scope {
-        Scope::Resolved { identity, .. } | Scope::Skipped { identity, .. } => identity.clone(),
-    });
+    let mut inventory = inventory::Pass::default();
     let storage = match open_pass_storage(dry_run) {
         Ok(Some(storage)) => storage,
         Ok(None) => {
@@ -474,12 +468,7 @@ fn execute_prune_pass(
                 return selection_error(message);
             }
             let aggregate = empty_aggregate(dry_run, &timing);
-            finish_run(
-                &logger,
-                &timing,
-                "ok",
-                Some(inventory.finish(api, filter.as_deref(), dry_run, RunCounts::default())),
-            );
+            finish_run(&logger, &timing, "ok", Some(RunCounts::default()));
             return emit_prune(&aggregate, format, verbose, started);
         }
         Err(message) => {
@@ -573,18 +562,11 @@ fn execute_prune_pass(
                 return selection_error(message);
             }
         };
-        let target = TargetResolver::new(&path, &identity);
         let worktree_summary = {
             let scope = PruneScope {
                 identity: &identity,
                 repo_path: &path,
                 records: &records,
-                target: &target,
-            };
-            let confirmation = if dry_run {
-                MovePolicy::NoWait
-            } else {
-                MovePolicy::Bounded(&move_budget)
             };
             let stages = |stage: PruneStage| {
                 match stage {
@@ -609,7 +591,6 @@ fn execute_prune_pass(
                 &scope,
                 measured_source,
                 mode,
-                confirmation,
                 &stages,
                 &scan_snapshot,
                 skipped_reason.is_some() || selection.is_absent_only(),
@@ -617,10 +598,7 @@ fn execute_prune_pass(
                 &attestations,
             )
         };
-        if !selection.is_selected()
-            && !selection.is_absent_only()
-            && inventory_refresh_needed(dry_run, &worktree_summary.actions)
-        {
+        if inventory_refresh_needed(dry_run, &worktree_summary.actions) {
             let main =
                 crate::lifecycle::cleanup::target::resolve_main_checkout(&runner, &path, &identity);
             inventory.after_removal(measured_api, main.resolve(), &identity);
@@ -655,12 +633,7 @@ fn execute_prune_pass(
         &logger,
         &timing,
         "ok",
-        Some(inventory.finish(
-            api,
-            filter.as_deref(),
-            dry_run,
-            diag_counts(&aggregate.totals, scanned_total),
-        )),
+        Some(inventory.finish(diag_counts(&aggregate.totals, scanned_total))),
     );
     emit_prune(&aggregate, format, verbose, started)
 }
@@ -668,11 +641,9 @@ fn execute_prune_pass(
 fn inventory_refresh_needed(dry_run: bool, actions: &[PruneAction]) -> bool {
     !dry_run
         && actions.iter().any(|action| {
-            matches!(action.result.as_str(), "pruned" | "absent")
-                && action
-                    .sessions
-                    .iter()
-                    .any(|id| crate::worktree::host::owns_session(id))
+            action.result == "pruned"
+                || (action.result == "failed"
+                    && action.reason_code == Some("registry_cleanup_failed"))
         })
 }
 
