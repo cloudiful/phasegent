@@ -1,5 +1,6 @@
+mod setup;
 use crate::{
-    Workspace,
+    Screen, Workspace,
     cli::{Data, Entry, Page},
 };
 use cloudiful_ui::{Tokens, field, kit, primary, secondary, tokens};
@@ -21,7 +22,20 @@ pub fn workspace(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
         t: tokens(dark),
         compact: cx.window_width() < 780.,
     };
+    if s.setup.screen != Screen::Tasks {
+        return v.setup(cx.window_width());
+    }
     let mut base = col().fill(v.t.bg).w_full().h_full().child(v.header());
+    if let Some(report) = &s.setup.report
+        && report.overridden
+    {
+        base = base.child(
+            v.label(&report.summary, 13., 500., v.t.ink)
+                .wrap()
+                .wrap_anywhere()
+                .padding(8.),
+        );
+    }
     if !s.trees {
         base = base.child(v.filters().key("filters"));
     }
@@ -88,6 +102,15 @@ impl View<'_> {
                     }
                 })
                 .build(&self.k),
+            );
+        }
+        for (name, screen) in [("任务平台", Screen::Platform), ("开发工具", Screen::Tools)]
+        {
+            bar = bar.child(
+                secondary(name)
+                    .key(name)
+                    .on_press(move |s: &mut Workspace| s.navigate(screen))
+                    .build(&self.k),
             );
         }
         bar.child(
