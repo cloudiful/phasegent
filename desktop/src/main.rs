@@ -22,6 +22,7 @@ struct Workspace {
     setup: Setup,
     directory: String,
     trees: bool,
+    reading: bool,
     draft: TextEdit,
     query: String,
     filter: &'static str,
@@ -48,6 +49,7 @@ impl Workspace {
                 })
                 .unwrap_or_default(),
             trees: false,
+            reading: false,
             draft: TextEdit::new(""),
             query: String::new(),
             filter: "open",
@@ -72,6 +74,7 @@ impl Workspace {
     }
 
     fn browse(&mut self, page: u32) {
+        self.reading = false;
         self.page = page;
         self.selected = None;
         self.detail = None;
