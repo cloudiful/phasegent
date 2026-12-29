@@ -13,6 +13,50 @@ use crate::branch_links::{
 use crate::git_runner::GitRunner;
 use crate::infra::storage::Storage;
 
+pub(super) fn check_automatic_link(
+    connection: &rusqlite::Connection,
+    link: &LinkParams<'_>,
+    task_id: i64,
+) -> Result<(), String> {
+    let bindings = crate::task_identity::bindings_for_repo_number_with(
+        connection,
+        link.repo_key,
+        link.issue_number,
+    )?;
+    let mut matching = bindings.iter().filter(|binding| {
+        binding.key().provider() == link.issue.provider
+            && binding.key().project() == link.issue.project
+    });
+    if matching.next().map(|b| b.task_id()) != Some(task_id) || matching.next().is_some() {
+        return Err("ambiguous or unverified task membership for automatic branch".into());
+    }
+    let conflict: bool = connection
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM branch_issue_links WHERE repo_key = ?1 AND branch = ?2 \
+             AND (status = 'linked' OR (provider = ?3 AND project = ?4 AND external_id = ?5)) \
+             AND NOT (status = 'linked' AND provider = ?3 AND project = ?4 AND external_id = ?5 \
+             AND issue_number = ?6 AND task_id IS ?7))",
+            rusqlite::params![
+                link.repo_key,
+                link.branch,
+                link.issue.provider,
+                link.issue.project,
+                link.issue.external_id,
+                link.issue_number,
+                task_id
+            ],
+            |row| row.get(0),
+        )
+        .map_err(|e| format!("cannot verify branch links: {e}"))?;
+    if conflict {
+        return Err(format!(
+            "conflicting or unverified link on '{}'; verify before binding manually",
+            link.branch
+        ));
+    }
+    Ok(())
+}
+
 /// Ensure `branch` exists, creating it from `base` when missing.
 /// `show-ref` statuses other than 0/1 and spawn failures become
 /// actionable reasons; nothing is stashed, deleted, or fetched.

@@ -34,6 +34,7 @@ pub use branch_name::{ExplicitLinkOutcome, ExplicitLinkParams, link_explicit_bra
 pub struct IssueSwitchParams<'a> {
     pub repo_path: &'a Path,
     pub issue_id: u64,
+    pub task_id: Option<i64>,
     pub branch: &'a str,
     pub base: Option<&'a str>,
     pub scope_provider: &'a str,
@@ -57,24 +58,11 @@ pub struct IssueSwitchParams<'a> {
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum CreateSwitchOutcome {
-    Switched {
-        branch: String,
-        issue_id: u64,
-    },
-    LinkedOnly {
-        branch: String,
-        issue_id: u64,
-        reason: String,
-    },
-    Skipped {
-        reason: String,
-    },
-    Warning {
-        reason: String,
-    },
-    Blocked {
-        reason: String,
-    },
+    Switched { branch: String, issue_id: u64 },
+    AlreadyCurrent,
+    Skipped { reason: String },
+    Warning { reason: String },
+    Blocked { reason: String },
 }
 
 impl CreateSwitchOutcome {
@@ -82,9 +70,7 @@ impl CreateSwitchOutcome {
     /// switches stay silent so stdout JSON is unchanged.
     pub fn warning(&self) -> Option<String> {
         match self {
-            Self::LinkedOnly { reason, .. }
-            | Self::Warning { reason }
-            | Self::Blocked { reason } => Some(super::bounded(reason)),
+            Self::Warning { reason } | Self::Blocked { reason } => Some(super::bounded(reason)),
             _ => None,
         }
     }
@@ -206,68 +192,90 @@ pub fn create_link_and_switch(
         .map(str::trim)
         .filter(|value| !value.is_empty())
         .unwrap_or("HEAD");
-    if let Err(reason) = branch_name::ensure_branch(git, issue_id, branch, base) {
-        return CreateSwitchOutcome::Warning { reason };
-    }
-    let collision = match branch_name::record_branch_link(
-        &storage.connection,
-        &repo_key,
-        branch,
-        params.scope_provider,
-        project,
-        issue_id,
-        "issue-create",
-    ) {
-        Ok(collision) => collision,
-        Err(reason) => {
-            return CreateSwitchOutcome::Warning { reason };
-        }
-    };
-    // A branch shared with other scopes is linked but never
-    // auto-switched: the checkout stays put with an explicit note
-    // instead of silently colliding across scopes.
-    if let Some(note) = collision {
-        return CreateSwitchOutcome::LinkedOnly {
-            branch: branch.to_owned(),
-            issue_id,
+    let Some(task_id) = params.task_id else {
+        return CreateSwitchOutcome::Blocked {
             reason: format!(
-                "{note} — leaving the checkout untouched; run `git switch {branch}` by hand \
-                 once verified"
+                "cannot verify task identity; run `phasegent issue bind {issue_id}` manually"
             ),
         };
+    };
+    let issue = match crate::branch_links::IssueKey::new(
+        params.scope_provider,
+        project,
+        issue_id.to_string(),
+    ) {
+        Ok(issue) => issue,
+        Err(reason) => return CreateSwitchOutcome::Warning { reason },
+    };
+    let link = crate::branch_links::LinkParams {
+        repo_key: &repo_key,
+        branch,
+        issue: &issue,
+        issue_number: issue_id,
+        source: "issue-create",
+        now: crate::worktree::now_unix_secs().max(1),
+    };
+    if let Err(reason) = branch_name::check_automatic_link(&storage.connection, &link, task_id) {
+        return CreateSwitchOutcome::Blocked { reason };
     }
+    let exists = match git.run(&[
+        "show-ref",
+        "--verify",
+        "--quiet",
+        &format!("refs/heads/{branch}"),
+    ]) {
+        Ok(result) if result.status == 0 => true,
+        Ok(result) if result.status == 1 && current != branch => false,
+        _ => {
+            return CreateSwitchOutcome::Warning {
+                reason: format!("cannot verify local branch '{branch}'"),
+            };
+        }
+    };
+    let record = |capture: Option<&super::restore::BaselineScope>| {
+        if crate::git_runner::current_branch(git).as_deref().ok() != Some(branch)
+            || crate::branch_links::resolve_checkout_repo_key(git)? != repo_key
+            || crate::worktree::head_rev(wt, params.repo_path)
+                .ok()
+                .flatten()
+                .is_none()
+        {
+            return Err(format!("cannot verify checkout of '{branch}'"));
+        }
+        let tx = storage
+            .connection
+            .unchecked_transaction()
+            .map_err(|e| e.to_string())?;
+        branch_name::check_automatic_link(&tx, &link, task_id)?;
+        let outcome = crate::branch_links::store::link_with_task(&tx, &link, Some(task_id))?;
+        if let Some(scope) = capture
+            && outcome == crate::branch_links::store::LinkOutcome::Created
+        {
+            super::restore::store::confirm_automatic_switch(&tx, scope, branch)?;
+        }
+        tx.commit().map_err(|e| e.to_string())
+    };
     if branch == current {
-        return CreateSwitchOutcome::Switched {
-            branch: branch.to_owned(),
-            issue_id,
+        return match record(None) {
+            Ok(()) => CreateSwitchOutcome::AlreadyCurrent,
+            Err(reason) => CreateSwitchOutcome::Warning { reason },
         };
     }
     // Switch gates: every probe is read-only, and any failure to
     // establish safety leaves the checkout untouched.
+    let blocked = |detail: &str| CreateSwitchOutcome::Blocked {
+        reason: format!(
+            "{detail}; leaving '{current}' untouched — isolate with `phasegent worktree acquire --issue {issue_id} --isolate`"
+        ),
+    };
     match is_clean(wt, params.repo_path) {
         Ok(true) => {}
-        Ok(false) => {
-            return CreateSwitchOutcome::LinkedOnly {
-                branch: branch.to_owned(),
-                issue_id,
-                reason: format!(
-                    "checkout is dirty; linked '{branch}' but left the checkout untouched — \
-                     clean the tree (or stash by hand, never automatically) and run \
-                     `git switch {branch}`, or isolate with \
-                     `phasegent worktree acquire --issue {issue_id} --isolate`"
-                ),
-            };
-        }
+        Ok(false) => return blocked("checkout is dirty"),
         Err(error) => {
-            return CreateSwitchOutcome::LinkedOnly {
-                branch: branch.to_owned(),
-                issue_id,
-                reason: format!(
-                    "checkout cleanliness is unknown ({}); linked '{branch}' but left the \
-                     checkout untouched — run `git switch {branch}` by hand once verified",
-                    error.message
-                ),
-            };
+            return blocked(&format!(
+                "checkout cleanliness is unknown ({})",
+                error.message
+            ));
         }
     }
     // Switch only from the detected default branch (cached-only
@@ -280,31 +288,12 @@ pub fn create_link_and_switch(
         .is_some_and(|value| value == current);
     let default = detect_default_branch(git);
     if !(default.as_deref() == Some(current.as_str()) || on_base) {
-        return CreateSwitchOutcome::LinkedOnly {
-            branch: branch.to_owned(),
-            issue_id,
-            reason: match default {
-                Some(default) => format!(
-                    "current branch '{current}' is not the detected default branch \
-                     '{default}'; linked '{branch}' but left the checkout untouched — \
-                     run `git switch {branch}` by hand"
-                ),
-                None => format!(
-                    "default branch is unknown and '{current}' is not the explicit base; \
-                     linked '{branch}' but left the checkout untouched — run \
-                     `git switch {branch}` by hand once verified"
-                ),
-            },
-        };
+        return blocked("current branch is not a verified default or explicit base");
     }
     if let Some(reason) = switch_policy::switch_conflict(
         &storage, &identity, &repo_key, params, issue_id, branch, &current,
     ) {
-        return CreateSwitchOutcome::LinkedOnly {
-            branch: branch.to_owned(),
-            issue_id,
-            reason,
-        };
+        return CreateSwitchOutcome::Blocked { reason };
     }
     // The pending baseline must be durable before the checkout runs: without
     // it a later close could not restore this checkout, so a failed capture
@@ -324,31 +313,35 @@ pub fn create_link_and_switch(
         super::restore::CaptureOutcome::Pending { scope } => Some(scope),
         super::restore::CaptureOutcome::Skipped { .. } => None,
         super::restore::CaptureOutcome::Failed { reason } => {
-            return CreateSwitchOutcome::LinkedOnly {
-                branch: branch.to_owned(),
-                issue_id,
-                reason: format!(
-                    "linked '{branch}' but could not record the pre-switch baseline ({reason}); \
-                     leaving '{current}' untouched — run `git switch {branch}` by hand once \
-                     verified"
-                ),
-            };
+            return blocked(&format!("could not record pre-switch baseline ({reason})"));
         }
     };
-    let outcome = match git.run(&["checkout", branch]) {
-        Ok(result) if result.status == 0 => CreateSwitchOutcome::Switched {
-            branch: branch.to_owned(),
-            issue_id,
+    let mut args = vec!["switch", "--no-guess", "--no-overwrite-ignore"];
+    if exists {
+        args.extend(["--", branch]);
+    } else {
+        args.extend(["-c", branch, "--", base]);
+    }
+    let outcome = match git.run(&args) {
+        Ok(result) if result.status == 0 => match record(baseline_scope.as_ref()) {
+            Ok(()) => CreateSwitchOutcome::Switched {
+                branch: branch.to_owned(),
+                issue_id,
+            },
+            Err(reason) => CreateSwitchOutcome::Warning {
+                reason: format!(
+                    "cannot confirm branch link ({reason}); verify checkout and run `phasegent issue bind {issue_id}` manually"
+                ),
+            },
         },
         Ok(result) => CreateSwitchOutcome::Warning {
             reason: format!(
-                "linked '{branch}' but checkout failed with exit status {}; run \
-                 `git switch {branch}` by hand",
+                "git switch to '{branch}' failed with exit status {}; verify checkout manually",
                 result.status
             ),
         },
         Err(error) => CreateSwitchOutcome::Warning {
-            reason: format!("linked '{branch}' but checkout failed: {}", error.message),
+            reason: format!("git switch to '{branch}' failed: {}", error.message),
         },
     };
     if let Some(scope) = baseline_scope {

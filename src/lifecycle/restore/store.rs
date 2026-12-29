@@ -329,6 +329,65 @@ pub(crate) fn verify_branch_links(
     }
 }
 
+const AUTOMATIC_SWITCH: &str = "git status --porcelain empty; automatic switch and link verified";
+
+pub(crate) fn confirm_automatic_switch(
+    connection: &rusqlite::Connection,
+    scope: &BaselineScope,
+    branch: &str,
+) -> Result<(), String> {
+    let changed = connection.execute(
+        "UPDATE checkout_baselines SET clean_evidence = ?7 WHERE repo_key = ?1 AND provider = ?2 \
+         AND project = ?3 AND issue_number = ?4 AND checkout_path = ?5 AND issue_branch = ?6 \
+         AND baseline_branch != issue_branch AND state = 'pending' AND clean_evidence = ?8",
+        params![scope.repo_key, scope.provider, scope.project, scope.issue_number,
+            scope.checkout_path, branch, AUTOMATIC_SWITCH, CLEAN_EVIDENCE],
+    ).map_err(|e| e.to_string())?;
+    if changed != 1 {
+        return Err("automatic switch evidence changed before linking".into());
+    }
+    Ok(())
+}
+
+pub(super) fn automatic_branch(
+    connection: &rusqlite::Connection,
+    scope: &BaselineScope,
+    task_id: i64,
+) -> Result<Option<String>, String> {
+    let Some(capture) = read_baseline(connection, scope)? else {
+        return Ok(None);
+    };
+    if capture.clean_evidence != AUTOMATIC_SWITCH
+        || capture.state != CheckoutState::Active
+        || capture.restored_at.is_none()
+        || capture.update_state != UpdateState::Updated
+        || capture.issue_branch == capture.baseline_branch
+    {
+        return Ok(None);
+    }
+    connection
+        .query_row(
+            "SELECT MIN(branch) FROM branch_issue_links WHERE repo_key = ?1 AND provider = ?2 \
+             AND project = ?3 AND issue_number = ?4 AND external_id = CAST(?4 AS TEXT) \
+             AND task_id = ?5 AND status = 'linked' AND source = 'issue-create' \
+             AND detached_at IS NULL AND detached_reason IS NULL AND created_at = updated_at \
+             AND NOT EXISTS (SELECT 1 FROM checkout_baselines WHERE repo_key = ?1 AND checkout_path != ?6) \
+             HAVING COUNT(*) = 1 AND MIN(branch) = ?7",
+            params![
+                scope.repo_key,
+                scope.provider,
+                scope.project,
+                scope.issue_number,
+                task_id,
+                scope.checkout_path,
+                capture.issue_branch
+            ],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|e| e.to_string())
+}
+
 /// Record that the baseline branch itself has been restored. The first
 /// timestamp is retained on retries so a later close cannot rewrite when the
 /// restoration actually happened.

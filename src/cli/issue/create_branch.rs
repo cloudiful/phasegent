@@ -17,6 +17,7 @@ pub(crate) struct CreateBranchLinks<'a> {
     pub provider: &'a ProviderDispatcher,
     pub provider_kind: ProviderKind,
     pub issue_number: u64,
+    pub task_id: Option<i64>,
     pub tracker: Option<&'a str>,
     pub branch: &'a BranchOption,
     pub base: Option<&'a str>,
@@ -74,6 +75,7 @@ pub(crate) fn report_create_branch_links(params: &CreateBranchLinks<'_>) {
         provider,
         provider_kind,
         issue_number,
+        task_id,
         tracker,
         branch,
         base,
@@ -108,6 +110,7 @@ pub(crate) fn report_create_branch_links(params: &CreateBranchLinks<'_>) {
                             &crate::lifecycle::IssueSwitchParams {
                                 repo_path: &repo_path,
                                 issue_id: *issue_number,
+                                task_id: *task_id,
                                 branch: &name,
                                 base: None,
                                 scope_provider: &scope.source,

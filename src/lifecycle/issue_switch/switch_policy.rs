@@ -31,7 +31,7 @@ pub(super) fn switch_conflict(
         Ok(record) => record,
         Err(error) => {
             return Some(format!(
-                "linked '{branch}' but could not read the directory registry ({}); leaving \
+                "not switching to '{branch}': could not read the directory registry ({}); leaving \
                  '{current}' untouched",
                 error.message
             ));
@@ -47,7 +47,7 @@ pub(super) fn switch_conflict(
             &own_sessions,
         )?;
         return Some(format!(
-            "linked '{branch}' but {protection}; leaving '{current}' untouched — isolate with \
+            "not switching to '{branch}': {protection}; leaving '{current}' untouched — isolate with \
              `phasegent worktree acquire --issue {issue_id} --isolate`"
         ));
     };
@@ -55,7 +55,7 @@ pub(super) fn switch_conflict(
         Ok(own) => own,
         Err(reason) => {
             return Some(format!(
-                "linked '{branch}' but could not prove the checkout's task identity ({reason}); \
+                "not switching to '{branch}': could not prove the checkout's task identity ({reason}); \
                  leaving '{current}' untouched"
             ));
         }
@@ -75,7 +75,7 @@ pub(super) fn switch_conflict(
     let other_issue = record.issue_numbers().first().copied().unwrap_or_default();
     let other_session = record.sessions.first().cloned().unwrap_or_default();
     Some(format!(
-        "linked '{branch}' but the checkout is registered for issue {other_issue} \
+        "not switching to '{branch}': the checkout is registered for issue {other_issue} \
          (session '{other_session}', directory {}; {protection}); leaving '{current}' untouched — \
          isolate with `phasegent worktree acquire --issue {issue_id} --isolate`",
         record.directory_id

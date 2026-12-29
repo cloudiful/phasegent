@@ -474,22 +474,6 @@ pub(crate) fn execute_issue_with_caller(
                         Ok((_, false)) if remote_only_repository(provider_kind, &route_context) => {
                         }
                         Ok((binding, repo_associated)) => {
-                            super::report_local_warnings(
-                                "issue create",
-                                super::task_route::attach_created_task_to_branch(
-                                    &provider,
-                                    summary.number,
-                                    binding.task_id(),
-                                )
-                                .err()
-                                .map(|error| {
-                                    format!(
-                                        "created issue {} but could not attach its task identity to the branch link: {}",
-                                        summary.number,
-                                        crate::lifecycle::bounded(&error)
-                                    )
-                                }),
-                            );
                             if repo_associated {
                                 created_task = Some(binding);
                             } else {
@@ -521,6 +505,7 @@ pub(crate) fn execute_issue_with_caller(
                         provider: &provider,
                         provider_kind,
                         issue_number: summary.number,
+                        task_id: created_task.as_ref().map(|task| task.task_id()),
                         tracker: tracker.as_deref(),
                         branch: &branch,
                         base: base.as_deref(),
