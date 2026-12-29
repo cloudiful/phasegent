@@ -1,7 +1,7 @@
 //! Additive SQLite ownership for captured pre-switch checkout baselines.
 //!
-//! One row records the branch and commit a primary checkout was on before
-//! the automatic issue-branch switch, keyed by the durable repository
+//! One row records the automatic pre-switch baseline or the verified target
+//! after a manually bound checkout returns, keyed by the durable repository
 //! identity plus provider/project/issue/path scope. The table is created
 //! lazily with `CREATE TABLE IF NOT EXISTS`, so pre-existing databases gain
 //! it on open without altering or deleting any legacy row.
@@ -295,59 +295,40 @@ pub(crate) fn read_baseline(
         .transpose()
 }
 
-/// Candidate baseline rows for one exact provider/project/issue scope.
-/// The caller verifies each candidate against a shared repository identity
-/// before treating it as evidence; this never authorises restoration.
-pub(crate) fn baseline_candidates_for_scope(
+pub(crate) fn verify_branch_links(
     connection: &rusqlite::Connection,
-    provider: &str,
-    project: &str,
-    issue_number: u64,
-) -> Result<Vec<(String, String)>, String> {
-    let mut statement = connection
-        .prepare(
-            "SELECT repo_key, checkout_path FROM checkout_baselines \
-             WHERE provider = ?1 AND project = ?2 AND issue_number = ?3",
-        )
-        .map_err(|error| format!("could not prepare checkout baseline candidates: {error}"))?;
-    let rows = statement
-        .query_map(params![provider, project, issue_number as i64], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-        })
-        .map_err(|error| format!("could not read checkout baseline candidates: {error}"))?;
-    let mut candidates = Vec::new();
-    for row in rows {
-        candidates.push(
-            row.map_err(|error| format!("could not read checkout baseline candidate: {error}"))?,
-        );
-    }
-    Ok(candidates)
-}
-
-/// True when a baseline row exists for this repository and exact
-/// provider/project/issue scope, regardless of checkout path. Used only to
-/// decide whether an unresolvable main checkout should warn instead of
-/// staying a quiet no-op.
-pub(crate) fn baseline_exists_for_issue(
-    connection: &rusqlite::Connection,
-    repo_key: &str,
-    provider: &str,
-    project: &str,
-    issue_number: u64,
-) -> Result<bool, String> {
-    connection
+    scope: &BaselineScope,
+    branch: &str,
+    task_id: Option<i64>,
+    require_binding: bool,
+) -> Result<(), String> {
+    let (total, matching): (i64, i64) = connection
         .query_row(
-            "SELECT EXISTS(SELECT 1 FROM checkout_baselines \
-             WHERE repo_key = ?1 AND provider = ?2 AND project = ?3 AND issue_number = ?4)",
-            params![repo_key, provider, project, issue_number as i64],
-            |row| row.get::<_, i64>(0),
+            "SELECT COUNT(*), COUNT(CASE WHEN provider = ?3 AND project = ?4 \
+             AND issue_number = ?5 AND external_id = CAST(?5 AS TEXT) \
+             AND (task_id = ?6 OR (task_id IS NULL AND NOT ?7)) THEN 1 END) \
+             FROM branch_issue_links WHERE repo_key = ?1 AND branch = ?2 AND status = 'linked'",
+            params![
+                scope.repo_key,
+                branch,
+                scope.provider,
+                scope.project,
+                scope.issue_number as i64,
+                task_id,
+                require_binding
+            ],
+            |row| Ok((row.get(0)?, row.get(1)?)),
         )
-        .map(|found| found == 1)
-        .map_err(|error| format!("could not read checkout baselines: {error}"))
+        .map_err(|e| format!("could not verify active task: {e}"))?;
+    if (total, matching) == (1, 1) || total == 0 && !require_binding {
+        Ok(())
+    } else {
+        Err(format!(
+            "no unique active binding proving the closing task on '{branch}'"
+        ))
+    }
 }
 
-/// Move a pending row to `new_state`. Only the `pending` state may
-/// transition, so a late probe can never rewrite a finalized baseline.
 /// Record that the baseline branch itself has been restored. The first
 /// timestamp is retained on retries so a later close cannot rewrite when the
 /// restoration actually happened.
