@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  NATIVE_RELEASE_MANIFEST: &release_manifest '{"artifacts":[{"key":"x86_64-unknown-linux-musl","suffix":"x86_64-unknown-linux-musl"},{"key":"aarch64-apple-darwin","suffix":"aarch64-apple-darwin"},{"key":"x86_64-pc-windows-msvc.exe","suffix":"x86_64-pc-windows-msvc.exe"},{"key":"x86_64-pc-windows-msvc.msi","suffix":"x86_64-pc-windows-msvc.msi"}],"sources":["Cargo.toml","package.json"],"releaseNotes":true}'
+  NATIVE_RELEASE_MANIFEST: &release_manifest '{"artifacts":[{"key":"x86_64-unknown-linux-musl","suffix":"x86_64-unknown-linux-musl"},{"key":"aarch64-apple-darwin","suffix":"aarch64-apple-darwin"},{"key":"x86_64-pc-windows-msvc.exe","suffix":"x86_64-pc-windows-msvc.exe"},{"key":"x86_64-pc-windows-msvc.msi","suffix":"x86_64-pc-windows-msvc.msi"}],"sources":["Cargo.toml","package.json"]}'
 
 jobs:
   verify:
