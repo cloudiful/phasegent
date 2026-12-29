@@ -8,235 +8,204 @@ use std::path::Path;
 
 use crate::worktree::{WorktreeRunner, bounded};
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Upstream {
-    Configured {
-        remote: String,
-        merge_ref: String,
-        branch: String,
-    },
-    None,
-    Unsupported(String),
+pub(super) struct Checkout<'a> {
+    pub runner: &'a dyn WorktreeRunner,
+    pub path: &'a Path,
 }
 
-fn validate_remote(remote: &str) -> Result<(), String> {
-    if remote.trim().is_empty() {
-        return Err("remote name is empty".to_owned());
-    }
-    if remote.starts_with('-') || remote.chars().any(char::is_control) {
-        return Err("remote name is not a safe Git argument".to_owned());
-    }
-    Ok(())
+#[derive(PartialEq, Eq)]
+pub(super) struct Destination {
+    pub branch: String,
+    pub commit: String,
 }
 
-fn validate_merge_ref(merge_ref: &str) -> Result<String, String> {
-    let Some(branch) = merge_ref.strip_prefix("refs/heads/") else {
-        return Err("configured upstream is not a local branch ref".to_owned());
-    };
-    if branch.trim().is_empty() || branch.starts_with('-') || branch.chars().any(char::is_control) {
-        return Err("configured upstream branch is unusable".to_owned());
-    }
-    Ok(branch.to_owned())
-}
-
-/// Read `branch.<branch>.remote` and `.merge` and validate that they name a
-/// usable configured remote-tracking upstream. A missing configuration is
-/// [`Upstream::None`]; an explicitly local (`.`) or otherwise unsupported
-/// upstream is [`Upstream::Unsupported`] so the caller restores only.
-pub(crate) fn resolve_upstream(
-    worktree: &dyn WorktreeRunner,
-    main_checkout: &Path,
-    branch: &str,
-) -> Result<Upstream, String> {
-    if branch.trim().is_empty() || branch.starts_with('-') || branch.chars().any(char::is_control) {
-        return Err("baseline branch is unusable for upstream lookup".to_owned());
-    }
-    let remote = match worktree.run(
-        &["config", "--get", &format!("branch.{branch}.remote")],
-        main_checkout,
-    ) {
-        Ok(output) if output.status == 0 => output.stdout.trim().to_owned(),
-        Ok(output) if output.status == 1 => return Ok(Upstream::None),
-        Ok(output) => {
+impl Checkout<'_> {
+    fn run(&self, args: &[&str]) -> Result<String, String> {
+        let output = self
+            .runner
+            .run_path(args, self.path)
+            .map_err(|error| bounded(&error.message))?;
+        if output.status != 0 {
             return Err(format!(
-                "could not read branch remote (exit status {})",
-                output.status
+                "git {} failed with exit status {}",
+                args[0], output.status
             ));
         }
-        Err(error) => return Err(bounded(&error.message)),
-    };
-    let merge_ref = match worktree.run(
-        &["config", "--get", &format!("branch.{branch}.merge")],
-        main_checkout,
-    ) {
-        Ok(output) if output.status == 0 => output.stdout.trim().to_owned(),
-        Ok(output) if output.status == 1 => {
-            return Ok(Upstream::Unsupported(
-                "branch has a remote but no configured merge ref".to_owned(),
-            ));
-        }
-        Ok(output) => {
-            return Err(format!(
-                "could not read branch merge ref (exit status {})",
-                output.status
-            ));
-        }
-        Err(error) => return Err(bounded(&error.message)),
-    };
-    if remote.is_empty() {
-        return Ok(Upstream::None);
+        Ok(output.stdout.trim_end_matches(['\r', '\n']).to_owned())
     }
-    if let Err(reason) = validate_remote(&remote) {
-        return Ok(Upstream::Unsupported(reason));
-    }
-    if remote == "." {
-        return Ok(Upstream::Unsupported(
-            "local-only upstream is not fetched or updated".to_owned(),
-        ));
-    }
-    let branch_name = match validate_merge_ref(&merge_ref) {
-        Ok(branch) => branch,
-        Err(reason) => return Ok(Upstream::Unsupported(reason)),
-    };
-    match worktree.run(
-        &["config", "--get", &format!("remote.{remote}.url")],
-        main_checkout,
-    ) {
-        Ok(output) if output.status == 0 && !output.stdout.trim().is_empty() => {}
-        Ok(output) if output.status == 0 || output.status == 1 => {
-            return Ok(Upstream::Unsupported(format!(
-                "remote '{remote}' has no configured URL"
-            )));
-        }
-        Ok(output) => {
-            return Err(format!(
-                "could not read remote URL (exit status {})",
-                output.status
-            ));
-        }
-        Err(error) => return Err(bounded(&error.message)),
-    }
-    Ok(Upstream::Configured {
-        remote,
-        merge_ref,
-        branch: branch_name,
-    })
-}
 
-/// Fetch exactly the configured remote branch without tags and return the
-/// fetched commit. `FETCH_HEAD` is the only local state written by the fetch.
-pub(crate) fn fetch_upstream(
-    worktree: &dyn WorktreeRunner,
-    main_checkout: &Path,
-    remote: &str,
-    merge_ref: &str,
-) -> Result<String, String> {
-    validate_remote(remote)?;
-    if merge_ref.trim().is_empty() || merge_ref.starts_with('-') {
-        return Err("upstream ref is not a safe Git argument".to_owned());
-    }
-    match worktree.run(&["fetch", "--no-tags", remote, merge_ref], main_checkout) {
-        Ok(output) if output.status == 0 => {}
-        Ok(output) => {
-            return Err(format!(
-                "fetching '{remote} {merge_ref}' failed with exit status {}",
-                output.status
-            ));
+    pub fn clean_idle(&self) -> Result<(), String> {
+        let (dir, common) = crate::worktree::checkout_git_dirs(self.runner, self.path)
+            .map_err(|e| bounded(&e.message))?;
+        if dir != common {
+            return Err("not the main checkout".into());
         }
-        Err(error) => return Err(bounded(&error.message)),
-    }
-    match worktree.run(&["rev-parse", "--verify", "FETCH_HEAD"], main_checkout) {
-        Ok(output) if output.status == 0 && !output.stdout.trim().is_empty() => {
-            Ok(output.stdout.trim().to_owned())
+        for name in [
+            "MERGE_HEAD",
+            "CHERRY_PICK_HEAD",
+            "REVERT_HEAD",
+            "REBASE_HEAD",
+            "BISECT_START",
+            "rebase-apply",
+            "rebase-merge",
+            "sequencer",
+            "index.lock",
+            "HEAD.lock",
+        ] {
+            match std::fs::symlink_metadata(Path::new(&dir).join(name)) {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+                _ => {
+                    return Err(format!(
+                        "Git operation in progress or unreadable state ({name})"
+                    ));
+                }
+            }
         }
-        Ok(output) => Err(format!(
-            "fetched upstream commit could not be resolved (exit status {})",
-            output.status
-        )),
-        Err(error) => Err(bounded(&error.message)),
+        if !self
+            .run(&[
+                "status",
+                "--porcelain",
+                "--untracked-files=all",
+                "--ignore-submodules=none",
+            ])?
+            .is_empty()
+        {
+            return Err("main checkout has uncommitted or untracked files".into());
+        }
+        Ok(())
     }
-}
 
-pub(crate) fn is_ancestor(
-    worktree: &dyn WorktreeRunner,
-    main_checkout: &Path,
-    ancestor: &str,
-    descendant: &str,
-) -> Result<bool, String> {
-    match worktree.run(
-        &["merge-base", "--is-ancestor", ancestor, descendant],
-        main_checkout,
-    ) {
-        Ok(output) if output.status == 0 => Ok(true),
-        Ok(output) if output.status == 1 => Ok(false),
-        Ok(output) => Err(format!(
-            "ancestry check failed with exit status {}",
-            output.status
-        )),
-        Err(error) => Err(bounded(&error.message)),
+    pub fn branch(&self) -> Result<String, String> {
+        self.run(&["symbolic-ref", "--quiet", "--no-recurse", "HEAD"])?
+            .strip_prefix("refs/heads/")
+            .filter(|s| !s.is_empty() && !s.contains('\u{fffd}'))
+            .map(str::to_owned)
+            .ok_or_else(|| "HEAD is not an attached local branch".into())
     }
-}
 
-fn validate_branch(branch: &str) -> Result<&str, String> {
-    if branch.trim().is_empty() || branch.starts_with('-') || branch.chars().any(char::is_control) {
-        return Err("baseline branch is not a safe Git argument".to_owned());
+    pub fn destination(&self) -> Result<Destination, String> {
+        let output = self.run(&["ls-remote", "--symref", "origin", "HEAD"])?;
+        let mut lines = output.lines();
+        let branch = lines
+            .next()
+            .and_then(|s| s.strip_prefix("ref: refs/heads/"))
+            .and_then(|s| s.strip_suffix("\tHEAD"))
+            .filter(|s| !s.is_empty() && !s.starts_with('-') && !s.contains('\u{fffd}'))
+            .ok_or("origin HEAD does not identify a default branch")?;
+        let commit = lines
+            .next()
+            .and_then(|s| s.strip_suffix("\tHEAD"))
+            .filter(|s| matches!(s.len(), 40 | 64) && s.bytes().all(|b| b.is_ascii_hexdigit()))
+            .ok_or("origin HEAD commit could not be verified")?;
+        if lines.next().is_some() || self.run(&["check-ref-format", "--branch", branch])? != branch
+        {
+            return Err("ambiguous origin HEAD".into());
+        }
+        Ok(Destination {
+            branch: branch.to_owned(),
+            commit: commit.to_owned(),
+        })
     }
-    Ok(branch)
-}
 
-/// True when the captured branch exists as a local `refs/heads` ref. Checked
-/// immediately before switching so a deleted branch is a skip, not a DWIM
-/// recreation from a remote-tracking namesake.
-pub(crate) fn local_branch_exists(
-    worktree: &dyn WorktreeRunner,
-    main_checkout: &Path,
-    branch: &str,
-) -> Result<bool, String> {
-    let branch = validate_branch(branch)?;
-    let reference = format!("refs/heads/{branch}");
-    match worktree.run(
-        &["show-ref", "--verify", "--quiet", &reference],
-        main_checkout,
-    ) {
-        Ok(output) if output.status == 0 => Ok(true),
-        Ok(output) if output.status == 1 => Ok(false),
-        Ok(output) => Err(format!(
-            "local branch check failed with exit status {}",
-            output.status
-        )),
-        Err(error) => Err(bounded(&error.message)),
+    pub fn local(&self, branch: &str) -> Result<String, String> {
+        let reference = format!("refs/heads/{branch}");
+        let tracking = format!("refs/remotes/origin/{branch}");
+        let row = self.run(&[
+            "for-each-ref",
+            "--format=%(refname)%09%(upstream)%09%(symref)%09%(objectname)",
+            &reference,
+        ])?;
+        let local = row
+            .strip_prefix(&format!("{reference}\t{tracking}\t\t"))
+            .filter(|s| !s.is_empty() && !s.contains('\n'))
+            .ok_or_else(|| format!("require existing local '{branch}' tracking origin/{branch}"))?;
+        if self.run(&["config", "--get-all", &format!("branch.{branch}.remote")])? != "origin"
+            || self.run(&["config", "--get-all", &format!("branch.{branch}.merge")])? != reference
+        {
+            return Err(format!("expected exact upstream origin/{branch}"));
+        }
+        let options = self
+            .runner
+            .run_path(
+                &[
+                    "config",
+                    "--null",
+                    "--get-all",
+                    &format!("branch.{branch}.mergeOptions"),
+                ],
+                self.path,
+            )
+            .map_err(|error| bounded(&error.message))?;
+        match options.status {
+            1 if options.stdout.is_empty() => {}
+            0 if !options.stdout.is_empty() && options.stdout.bytes().all(|b| b == 0) => {}
+            _ => {
+                return Err(format!(
+                    "branch.{branch}.mergeOptions is nonempty or unverifiable"
+                ));
+            }
+        }
+        Ok(local.to_owned())
     }
-}
 
-pub(crate) fn checkout(
-    worktree: &dyn WorktreeRunner,
-    main_checkout: &Path,
-    branch: &str,
-) -> Result<(), String> {
-    let branch = validate_branch(branch)?;
-    // `--no-guess` disables remote-tracking DWIM, so a branch deleted after
-    // the existence probe fails the switch instead of being recreated.
-    match worktree.run(&["switch", "--no-guess", branch], main_checkout) {
-        Ok(output) if output.status == 0 => Ok(()),
-        Ok(output) => Err(format!(
-            "switch to '{branch}' failed with exit status {}",
-            output.status
-        )),
-        Err(error) => Err(bounded(&error.message)),
+    pub fn tracking(&self, target: &Destination) -> Result<(), String> {
+        let tracking = format!("refs/remotes/origin/{}", target.branch);
+        if self.run(&[
+            "for-each-ref",
+            "--format=%(refname)%09%(symref)%09%(objectname)",
+            &tracking,
+        ])? != format!("{tracking}\t\t{}", target.commit)
+        {
+            return Err("origin tracking ref does not match verified default HEAD".into());
+        }
+        Ok(())
     }
-}
 
-pub(crate) fn fast_forward(
-    worktree: &dyn WorktreeRunner,
-    main_checkout: &Path,
-    target: &str,
-) -> Result<(), String> {
-    match worktree.run(&["merge", "--ff-only", target], main_checkout) {
-        Ok(output) if output.status == 0 => Ok(()),
-        Ok(output) => Err(format!(
-            "fast-forward to the fetched upstream failed with exit status {}",
-            output.status
-        )),
-        Err(error) => Err(bounded(&error.message)),
+    pub fn fetch(&self, target: &Destination, local: &str) -> Result<(), String> {
+        let branch = &target.branch;
+        let tracking = format!("refs/remotes/origin/{branch}");
+        let probe = self
+            .runner
+            .run_path(
+                &["symbolic-ref", "--quiet", "--no-recurse", &tracking],
+                self.path,
+            )
+            .map_err(|error| bounded(&error.message))?;
+        if probe.status != 1 || !probe.stdout.is_empty() {
+            return Err("symbolic or unverifiable remote tracking ref".into());
+        }
+        self.run(&[
+            "fetch",
+            "--no-tags",
+            "--no-prune",
+            "--no-recurse-submodules",
+            "--refmap=",
+            "origin",
+            &format!("refs/heads/{branch}:{tracking}"),
+        ])?;
+        if self.run(&["rev-parse", "--verify", "FETCH_HEAD^{commit}"])? != target.commit {
+            return Err("fetched commit differs from origin HEAD".into());
+        }
+        self.tracking(target)?;
+        self.run(&["merge-base", "--is-ancestor", local, &target.commit])
+            .map_err(|_| "local default is ahead, diverged or ancestry is unknown".to_owned())?;
+        Ok(())
+    }
+
+    pub fn switch(&self, branch: &str) -> Result<(), String> {
+        self.run(&["switch", "--no-guess", "--no-overwrite-ignore", branch])?;
+        Ok(())
+    }
+
+    pub fn fast_forward(&self, target: &Destination) -> Result<(), String> {
+        self.run(&[
+            "merge",
+            "--ff-only",
+            "--quiet",
+            "--no-autostash",
+            "--no-overwrite-ignore",
+            &target.commit,
+        ])?;
+        Ok(())
     }
 }

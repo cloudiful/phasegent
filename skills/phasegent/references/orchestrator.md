@@ -230,10 +230,9 @@ pending-question request on the human's behalf or fabricate a human response.
 - A successful close runs the guarded worktree cleanup — returning the idle
   members of each candidate's session family to the verified main checkout before
   anything is removed when the host can confirm it — and then
-  best-effort restores the captured pre-issue branch in the verified main
-  checkout plus its own configured upstream when every safety gate holds.
-  Restoration skips or warns without changing the close result. Repeat close
-  retries guarded cleanup; the upstream update runs only if incomplete.
+  attempts guarded default-branch completion in the main checkout. Restoration
+  warnings never change the close result. Repeat close retries incomplete
+  updates, not successful ones. Always verify the checkout separately.
 
 ## Git delivery
 
@@ -292,6 +291,21 @@ tag, mutate refs, manage PRs or merge.
   all work is accepted. Redmine has no automatic PR bridge: reference its full
   URL, never `Closes #<redmine-id>`, and keep it `Resolved` pending verified
   merges and acceptance.
+- After verified final integration or closure (including provider auto-close
+  and `INLINE` delivery without an issue), verify each repository's main
+  checkout even if work ran in isolation. An open PR is not completion. Honor
+  explicit revision or checkout instructions; do not trigger automatic
+  restoration contrary to them. A designated project baseline takes precedence;
+  otherwise verify the live origin symbolic HEAD with `git ls-remote --symref
+  origin HEAD`. Never guess from branch names or cached defaults.
+- If CLI evidence is absent, only the orchestrator may complete manually and
+  only with independent proof that the checkout is on this task's branch or
+  already on the target. Recheck every guard in `protocol.md` immediately
+  before switching or fast-forwarding; no warning authorizes a bypass. Fetch
+  and prove fast-forward ancestry before switching, use only an existing local
+  branch with the exact upstream, then fast-forward only. Report final main
+  branch, SHA, verified upstream equality and clean status or concrete blockers
+  separately from merge, publication and issue outcomes.
 - At delivery, reuse the reviewed baseline while it satisfies the repository's
   merge requirements. A required later baseline update follows the shared
   post-`PASS` rules for scoped verification or renewed final review.

@@ -538,12 +538,23 @@ Boundaries:
   with a warning. The close never waits for moves, and a pure CLI worktree never
   reaches the API. `issue sync` runs the same guards but never moves a session;
   it removes a deferred directory once the host reports the sessions elsewhere.
-- After that cleanup, close may restore the captured pre-issue branch in the
-  verified main checkout and fast-forward only that branch's configured upstream
-  when the checkout is clean, no other hosted session occupies it, and the
-  closing session identity is verifiable. Missing/unsafe/conflicting evidence
-  keeps the checkout untouched with a warning. Restoration never forces,
-  stashes, resets, cleans, deletes a branch, or creates a merge commit.
+- After cleanup, close attempts to return the verified main checkout to the
+  live origin symbolic HEAD, not a guessed or captured starting branch. Require
+  captured task ownership or a unique active binding proving the closing task,
+  or an already restored target. Missing proof warns without changing closure.
+  Require an attached, clean checkout (including untracked files), no Git
+  operation in progress, no competing open or uncertain task, verified session
+  identity and complete host evidence excluding even idle peers. Verify the
+  existing local target, exact upstream, fetched commit and fast-forward ancestry
+  before switching. Never force, stash, reset, clean, delete branches or create
+  a merge commit. Stop on uncertainty, ahead or divergence.
+- The orchestrator verifies main checkout completion after final merge or
+  closure, including auto-close, isolated work and `INLINE` without an issue,
+  not while a PR remains open. Respect explicit revision instructions and a
+  project-designated baseline before the origin default. Without CLI evidence
+  require independently verified ownership and all the same guards. Report
+  branch, SHA, upstream equality and cleanliness or blockers separately from
+  delivery; see `orchestrator.md`.
 - Environment: `PHASEGENT_SESSION_ID` is the only hard session guarantee on a
   host without the adapter (one value per session, reused for every worktree
   call), and `PHASEGENT_WORKTREE_NO_DISCOVER=1` keeps the adapter inert.
