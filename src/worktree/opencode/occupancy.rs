@@ -20,7 +20,7 @@
 //! afford. See [`ListRequest::directory`] for how "no filter" is
 //! requested.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use super::api::{ApiError, ListRequest, LocatedSession, OpenCodeApi, SessionPage};
@@ -113,8 +113,17 @@ pub(crate) fn foreign_occupancy_reason(
             ));
         }
     };
+    let active: BTreeSet<String> = match api.active_sessions() {
+        Ok(ids) => ids.into_iter().collect(),
+        Err(error) => {
+            return Some(format!(
+                "the running-session query failed: {}",
+                crate::lifecycle::bounded(&error.message)
+            ));
+        }
+    };
     let mut validated_ancestors: BTreeMap<String, (bool, usize)> = BTreeMap::new();
-    for occupant in occupants {
+    for occupant in occupants.into_iter().filter(|s| active.contains(&s.id)) {
         match belongs_to_own_family(api, &occupant, own_sessions, &mut validated_ancestors) {
             Ok(true) => {}
             Ok(false) => {
@@ -126,14 +135,12 @@ pub(crate) fn foreign_occupancy_reason(
             Err(reason) => return Some(reason),
         }
     }
-    for id in foreign_sessions {
-        let id = id.trim();
-        if id.is_empty()
-            || own_sessions.iter().any(|own| own == id)
-            || !super::is_opencode_session(id)
-        {
-            continue;
-        }
+    let registered = foreign_sessions
+        .iter()
+        .map(|id| id.trim())
+        .filter(|id| super::is_opencode_session(id) && !own_sessions.iter().any(|own| own == id))
+        .filter(|id| !active.contains(*id));
+    for id in active.iter().map(String::as_str).chain(registered) {
         match api.session(id) {
             Ok(located) if located.id != id => {
                 return Some(format!(
@@ -141,7 +148,15 @@ pub(crate) fn foreign_occupancy_reason(
                     crate::lifecycle::bounded(&located.id)
                 ));
             }
-            Ok(located) if same_directory(Path::new(&located.directory), directory) => {
+            Ok(located) if !Path::new(&located.directory).is_absolute() => {
+                return Some(format!(
+                    "OpenCode session '{id}' reported a non-absolute directory"
+                ));
+            }
+            Ok(located)
+                if active.contains(id)
+                    && same_directory(Path::new(&located.directory), directory) =>
+            {
                 match belongs_to_own_family(api, &located, own_sessions, &mut validated_ancestors) {
                     Ok(true) => {}
                     Ok(false) => {
@@ -154,7 +169,7 @@ pub(crate) fn foreign_occupancy_reason(
                 }
             }
             Ok(_) => {}
-            Err(error) if error.is_session_not_found() => {}
+            Err(error) if error.is_session_not_found() && !active.contains(id) => {}
             Err(error) => {
                 return Some(format!(
                     "OpenCode session '{id}' could not be located: {}",
