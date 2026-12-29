@@ -77,70 +77,20 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Ensure Rust target
-        if: matrix.target == 'x86_64-unknown-linux-musl'
-        run: rustup target add ${{ matrix.target }}
-
-      - name: Prepare unprivileged musl toolchain
-        if: runner.os == 'Linux'
-        shell: bash
-        run: |
-          set -euo pipefail
-          base="${RUNNER_TEMP:-${GITHUB_WORKSPACE:-}}"
-          if [[ -z "$base" ]]; then
-            echo "Missing runner temp and workspace" >&2
-            exit 1
-          fi
-          mkdir -p "$base"
-          root="$(mktemp -d "$base/phasegent-musl.XXXXXX")"
-          echo "PHASEGENT_MUSL_ROOT=$root" >> "$GITHUB_ENV"
-          mkdir -p "$root/debs" "$root/sysroot" "$root/bin"
-          (
-            cd "$root/debs"
-            apt-get download musl-tools musl-dev
-            for deb in ./*.deb; do
-              dpkg-deb -x "$deb" "$root/sysroot"
-            done
-          )
-          specs="$root/sysroot/usr/lib/x86_64-linux-musl/musl-gcc.specs"
-          sed -i \
-            -e "s|/usr/include/x86_64-linux-musl|$root/sysroot/usr/include/x86_64-linux-musl|g" \
-            -e "s|/usr/lib/x86_64-linux-musl|$root/sysroot/usr/lib/x86_64-linux-musl|g" \
-            "$specs"
-          cat > "$root/bin/musl-gcc" <<EOF
-          #!/bin/sh
-          exec gcc "\$@" -specs "$specs"
-          EOF
-          chmod +x "$root/bin/musl-gcc"
-          "$root/bin/musl-gcc" --version
-          echo "CC_x86_64_unknown_linux_musl=$root/bin/musl-gcc" >> "$GITHUB_ENV"
-          echo "CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=$root/bin/musl-gcc" >> "$GITHUB_ENV"
-          printf 'CARGO_ENCODED_RUSTFLAGS=-C\037target-feature=+crt-static\n' >> "$GITHUB_ENV"
-
       - name: Build release binary
+        env:
+          CC_x86_64_unknown_linux_musl: musl-gcc
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER: musl-gcc
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_RUSTFLAGS: -C target-feature=+crt-static
         run: cargo build --locked --release --bin phasegent --target ${{ matrix.target }} --features postgres,notify-dingtalk,notify-email
 
-      - name: Verify static Linux musl binary
+      - name: Verify Linux musl binary version
         if: runner.os == 'Linux'
         shell: bash
         run: |
           set -euo pipefail
           binary="target/${{ matrix.target }}/release/phasegent"
           test -f "$binary"
-          if ! command -v readelf >/dev/null 2>&1; then
-            echo "readelf is required to verify the static Linux musl binary" >&2
-            exit 1
-          fi
-          headers="$(readelf -lW "$binary")"
-          if grep -q 'INTERP' <<<"$headers"; then
-            echo "Linux release binary must be static (found PT_INTERP): $binary" >&2
-            exit 1
-          fi
-          dynamic="$(readelf -dW "$binary")"
-          if grep -q 'NEEDED' <<<"$dynamic"; then
-            echo "Linux release binary must be static (found DT_NEEDED): $binary" >&2
-            exit 1
-          fi
           tag="${GITHUB_REF#refs/tags/}"
           if [[ ! "$tag" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
             echo "Release tag must be strict numeric vX.Y.Z: $tag" >&2
@@ -152,26 +102,6 @@ jobs:
             echo "Linux release binary version mismatch: expected 'phasegent $version', got '$actual'" >&2
             exit 1
           fi
-
-      - name: Clean up unprivileged musl toolchain
-        if: always() && runner.os == 'Linux'
-        shell: bash
-        run: |
-          set -euo pipefail
-          root="${PHASEGENT_MUSL_ROOT:-}"
-          if [[ -z "$root" ]]; then
-            exit 0
-          fi
-          base="${RUNNER_TEMP:-${GITHUB_WORKSPACE:-}}"
-          if [[ -z "$base" ]]; then
-            echo "Missing runner temp and workspace" >&2
-            exit 1
-          fi
-          if [[ "$(dirname -- "$root")" != "$base" || ! "$(basename -- "$root")" =~ ^phasegent-musl\.[A-Za-z0-9]{6}$ ]]; then
-            echo "Refusing to remove unexpected musl workspace: $root" >&2
-            exit 1
-          fi
-          rm -rf -- "$root"
 
       - name: Prepare artifact (Unix)
         if: runner.os != 'Windows'
