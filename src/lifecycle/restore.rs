@@ -65,7 +65,7 @@ pub(crate) fn prepare_pending(params: &CaptureParams<'_>) -> CaptureOutcome {
             };
         }
         Err(error) => {
-            return CaptureOutcome::Skipped {
+            return CaptureOutcome::Failed {
                 reason: format!(
                     "could not verify the primary checkout: {}",
                     crate::lifecycle::bounded(&error.message)
@@ -134,7 +134,10 @@ pub(crate) fn prepare_pending(params: &CaptureParams<'_>) -> CaptureOutcome {
         recorded_at: now,
     };
     match insert_pending(&params.storage.connection, &new) {
-        Ok(_) => CaptureOutcome::Pending { scope },
+        Ok(InsertOutcome::Created(_)) => CaptureOutcome::Pending { scope },
+        Ok(InsertOutcome::Preserved(_)) => CaptureOutcome::Failed {
+            reason: "existing checkout evidence must be preserved".into(),
+        },
         Err(reason) => CaptureOutcome::Failed { reason },
     }
 }
@@ -316,7 +319,8 @@ fn verify_membership(params: &CloseRestoreParams<'_>, scope: &BaselineScope) -> 
         binding.key().provider() == scope.provider && binding.key().project() == scope.project
     });
     let binding = matching.next();
-    if matching.next().is_some()
+    if scope.issue_number != params.scope.external_id()
+        || matching.next().is_some()
         || binding.map(|b| b.task_id()) != params.scope.task_id()
         || binding.map(|b| b.key().instance()) != params.scope.instance()
     {
@@ -353,10 +357,6 @@ fn complete(params: &CloseRestoreParams<'_>, scope: &BaselineScope) -> Result<()
     let git = params.checkout();
     let current = git.branch()?;
     let captured = record.as_ref().is_some_and(|r| r.issue_branch == current);
-    if record.is_none() {
-        check_links(&current, true)
-            .map_err(|reason| format!("missing checkout baseline: {reason}"))?;
-    }
     let origin = read_origin_url(params.git).ok_or("cannot verify origin")?;
     let check_origin = || {
         if read_origin_url(params.git).as_ref() != Some(&origin) {
@@ -364,6 +364,37 @@ fn complete(params: &CloseRestoreParams<'_>, scope: &BaselineScope) -> Result<()
         }
         Ok(())
     };
+    if record.is_none() {
+        let target = git.destination()?;
+        if current == target.branch {
+            let verify_current = || -> Result<(), String> {
+                check_origin()?;
+                if crate::worktree::repo_identity(params.worktree, git.path)
+                    .map_err(|e| e.message)?
+                    != params.target.identity
+                {
+                    return Err("repository identity changed".into());
+                }
+                git.clean_idle()?;
+                git.tracking(&target)?;
+                if git.branch()? != current
+                    || git.local(&current)? != target.commit
+                    || head_rev(params)?.as_deref() != Some(&target.commit)
+                {
+                    return Err("main checkout does not match live origin HEAD".into());
+                }
+                Ok(())
+            };
+            verify_current()?;
+            if git.destination()? != target {
+                return Err("origin default changed during verification".into());
+            }
+            verify_current()?;
+            return Ok(());
+        }
+        check_links(&current, true)
+            .map_err(|reason| format!("missing checkout baseline: {reason}"))?;
+    }
     main_gates(params, &current)?;
     head_rev(params)?.ok_or("current HEAD is unborn or unresolved")?;
     let target = git.destination()?;
@@ -445,7 +476,75 @@ fn complete(params: &CloseRestoreParams<'_>, scope: &BaselineScope) -> Result<()
     if !set_update_state(connection, scope, UpdateState::Updated)? {
         return Err("could not record verified upstream".into());
     }
+    if record.is_some() {
+        retire_automatic_link(params, scope);
+    }
     Ok(())
+}
+
+fn retire_automatic_link(params: &CloseRestoreParams<'_>, scope: &BaselineScope) {
+    let Some(task_id) = params.scope.task_id() else {
+        return;
+    };
+    let Ok(tx) = params.storage.connection.unchecked_transaction() else {
+        return;
+    };
+    let Ok(Some(branch)) = store::automatic_branch(&tx, scope, task_id) else {
+        return;
+    };
+    let Ok(identities) = crate::worktree::registry::repo_identities(params.storage) else {
+        return;
+    };
+    for identity in identities {
+        if identity == params.target.identity {
+            continue;
+        }
+        let Some(path) = Path::new(&identity)
+            .parent()
+            .filter(|path| path.is_absolute())
+        else {
+            return;
+        };
+        if crate::worktree::repo_identity(params.worktree, path)
+            .ok()
+            .as_ref()
+            != Some(&identity)
+            || !matches!(crate::worktree::registry::verified_repo_key(&identity),
+                Some(key) if key != scope.repo_key && !key.starts_with("local:"))
+        {
+            return;
+        }
+    }
+    if ![None, Some("Bug")]
+        .into_iter()
+        .any(|tracker| super::branch_name_for_issue(tracker, scope.issue_number) == branch)
+        || crate::branch_links::resolve_checkout_repo_key(params.git).as_deref()
+            != Ok(scope.repo_key.as_str())
+        || verify_membership(params, scope).is_err()
+        || store::verify_branch_links(&tx, scope, &branch, Some(task_id), true).is_err()
+        || !params.checkout().branch_unused(&branch)
+    {
+        return;
+    }
+    let Ok(issue) = crate::branch_links::IssueKey::new(
+        &scope.provider,
+        &scope.project,
+        scope.issue_number.to_string(),
+    ) else {
+        return;
+    };
+    if crate::branch_links::store::detach(
+        &tx,
+        &scope.repo_key,
+        &branch,
+        &issue,
+        "issue-close",
+        crate::worktree::now_unix_secs().max(1),
+    )
+    .is_ok()
+    {
+        let _ = tx.commit();
+    }
 }
 
 fn recover_pending(

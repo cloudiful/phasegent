@@ -152,7 +152,27 @@ pub fn link(
         .optional()
         .map_err(|error| format!("could not read branch link: {error}"))?;
     match existing.as_deref() {
-        Some(STATUS_LINKED) => Ok(LinkOutcome::AlreadyLinked),
+        Some(STATUS_LINKED) => {
+            if matches!(params.source, "cli-bind" | "issue-create-explicit") {
+                connection
+                    .execute(
+                        "UPDATE branch_issue_links SET source = ?6, updated_at = ?7 \
+                     WHERE repo_key = ?1 AND branch = ?2 AND provider = ?3 AND project = ?4 \
+                     AND external_id = ?5 AND status = 'linked' AND source = 'issue-create'",
+                        params![
+                            params.repo_key,
+                            params.branch,
+                            params.issue.provider,
+                            params.issue.project,
+                            params.issue.external_id,
+                            params.source,
+                            params.now
+                        ],
+                    )
+                    .map_err(|e| format!("could not preserve explicit branch binding: {e}"))?;
+            }
+            Ok(LinkOutcome::AlreadyLinked)
+        }
         Some(STATUS_DETACHED) => {
             connection
                 .execute(

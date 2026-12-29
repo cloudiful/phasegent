@@ -539,7 +539,17 @@ Boundaries:
   reaches the API. `issue sync` runs the same guards but never moves a session;
   it removes a deferred directory once the host reports the sessions elsewhere.
 - After cleanup, close attempts to return the verified main checkout to the
-  live origin symbolic HEAD, not a guessed or captured starting branch. Require
+  live origin symbolic HEAD, not a guessed or captured starting branch. Without
+  a baseline, a clean, idle main checkout already attached to that exact default
+  needs no fetch, switch, session or occupancy check if the configured upstream,
+  tracking ref, local HEAD and live commit are verified and rechecked. After
+  verified completion, soft-detach only the exact unshared link created with a
+  captured automatic switch in this main checkout. Check all worktrees in the
+  owning Git common directory and keep the link on any uncertainty or another
+  same-origin clone known from registry or baseline evidence. There is no
+  filesystem-wide search. Missing or manual baselines and already-current
+  branches never authorize retirement. Keep explicit links, retry evidence
+  and every branch. For Git mutations require
   captured task ownership or a unique active binding proving the closing task,
   or an already restored target. Missing proof warns without changing closure.
   Require an attached, clean checkout (including untracked files), no Git
@@ -561,6 +571,11 @@ Boundaries:
 - `phasegent --help worktree` owns the exact flags for these commands.
 
 ## Branch binding lifecycle
+
+Automatic `issue create` switches only after checkout, task, collision,
+occupancy and baseline checks pass. A refusal creates no branch or link;
+linking requires the issue branch to be current. Explicit `--branch` still
+provisions and links without switching.
 
 Work happens on `<type>/<id>` branches (e.g. `feat/452`) and the durable provider/project-scoped link is the sole branch/issue association; `bind` records one or more links explicitly (`phasegent issue bind N [N...]`), and the branch name is the only fallback when the name carries an id and no link resolves: that fallback is numeric-first only — `<type>/<id>` and `<type>/<id>-slug` prefixes after a `/`, and bare positive numeric names — while a trailing `-`/`_` number in a descriptive name (for example `feat/help-unify-447` or `chore/http-forgejo-origin-20261208`) infers nothing and requires an explicit `phasegent issue bind`. Commit hooks use the whole active link set: `commit-msg` accepts references to any bound issue and rejects references outside the set, `prepare-commit-msg` adds one `Refs #N` per bound issue, and a number linked under more than one provider/project scope fails closed instead of guessing. `issue unbind [N...]` detaches the named links, or every link in scope when no id is given. A successful `issue create` reuses or books the current checkout; it never creates a worktree implicitly, and an occupied checkout path surfaces guidance naming `phasegent worktree acquire --issue N --isolate` instead, so an `already_bound` repeat stays an idempotent no-op (see Worktree directories). `issue status` shows the current branch with its compatible single issue (a durable link, else the branch name; only when unambiguous and not the detected default), how it resolved (`linked`/`named`/`none`), the durable linked issues with last-known local-index state/source/indexed time (`unknown` when missing), and the reverse branches of the active issue; `issue branches N` lists every branch linked to issue N in this repository across all provider/project scopes with the same cached state, where same-number rows from distinct scopes stay distinct and set `ambiguous=true`. Both reads are read-only, never call a provider, and never guess (`phasegent --help issue` owns the exact flags).
 

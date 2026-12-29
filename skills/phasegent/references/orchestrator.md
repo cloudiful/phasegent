@@ -230,7 +230,14 @@ pending-question request on the human's behalf or fabricate a human response.
 - A successful close runs the guarded worktree cleanup — returning the idle
   members of each candidate's session family to the verified main checkout before
   anything is removed when the host can confirm it — and then
-  attempts guarded default-branch completion in the main checkout. Restoration
+  attempts guarded default-branch completion in the main checkout. Without a
+  baseline, a clean, idle checkout already on the verified live default with
+  exact upstream and matching HEAD and tracking commit needs no Git mutation
+  or host identity. Only a completed automatic switch captured in this main
+  checkout may retire its exact unshared link, never the branch. Check all
+  worktrees in the owning Git common directory; keep links on uncertainty or
+  other same-origin clones known from registry or baseline evidence. This is
+  not a filesystem-wide scan. Manual recovery never retires links. Restoration
   warnings never change the close result. Repeat close retries incomplete
   updates, not successful ones. Always verify the checkout separately.
 

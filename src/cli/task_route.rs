@@ -1129,59 +1129,6 @@ pub(crate) fn commit_adoption_set(
     Ok(bindings)
 }
 
-/// Attach the created task id to the current branch link when the create
-/// helper actually linked the created issue. Best-effort and never creates a
-/// link of its own.
-pub(crate) fn attach_created_task_to_branch(
-    provider: &ProviderDispatcher,
-    number: u64,
-    task_id: i64,
-) -> Result<(), String> {
-    let (repo_key, branch) =
-        repo_context().ok_or_else(|| "no physical repository or branch".to_owned())?;
-    let key = key_from_provider(provider, number).map_err(|error| {
-        error
-            .json()
-            .get("message")
-            .and_then(|value| value.as_str())
-            .unwrap_or("could not derive the task identity")
-            .to_owned()
-    })?;
-    let storage = Storage::open()?;
-    if !storage.table_exists("branch_issue_links")? {
-        return Ok(());
-    }
-    let rows = crate::branch_links::reads::issues_for_branch(
-        &storage.connection,
-        &repo_key,
-        &branch,
-        false,
-        &crate::branch_links::UnknownState,
-    )?;
-    let Some(issue) = rows
-        .iter()
-        .find(|row| {
-            row.issue.provider == key.provider()
-                && row.issue.project == key.project()
-                && row.issue_number == number
-        })
-        .map(|row| row.issue.clone())
-    else {
-        return Ok(());
-    };
-    let now = now_secs();
-    let link = LinkParams {
-        repo_key: &repo_key,
-        branch: &branch,
-        issue: &issue,
-        issue_number: number,
-        source: "issue-create",
-        now,
-    };
-    crate::branch_links::store::link_with_task(&storage.connection, &link, Some(task_id))?;
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

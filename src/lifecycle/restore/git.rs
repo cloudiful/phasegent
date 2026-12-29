@@ -63,6 +63,7 @@ impl Checkout<'_> {
         }
         if !self
             .run(&[
+                "--no-optional-locks",
                 "status",
                 "--porcelain",
                 "--untracked-files=all",
@@ -159,6 +160,50 @@ impl Checkout<'_> {
             return Err("origin tracking ref does not match verified default HEAD".into());
         }
         Ok(())
+    }
+
+    pub fn branch_unused(&self, branch: &str) -> bool {
+        let Ok(list) = self.run(&["worktree", "list", "--porcelain", "-z"]) else {
+            return false;
+        };
+        let Some(records) = list.strip_suffix("\0\0") else {
+            return false;
+        };
+        if records.contains('\u{fffd}') {
+            return false;
+        }
+        let mut main_seen = false;
+        for record in records.split("\0\0") {
+            let mut fields = record.split('\0');
+            let Some(path) = fields.next().and_then(|s| s.strip_prefix("worktree ")) else {
+                return false;
+            };
+            let Some(head) = fields.next().and_then(|s| s.strip_prefix("HEAD ")) else {
+                return false;
+            };
+            let Some(name) = fields
+                .next()
+                .and_then(|s| s.strip_prefix("branch refs/heads/"))
+            else {
+                return false;
+            };
+            let path = Path::new(path);
+            let checkout = Checkout {
+                runner: self.runner,
+                path,
+            };
+            if !path.is_absolute()
+                || name == branch
+                || fields.next().is_some()
+                || !matches!(head.len(), 40 | 64)
+                || !head.bytes().all(|b| b.is_ascii_hexdigit())
+                || checkout.branch().as_deref() != Ok(name)
+            {
+                return false;
+            }
+            main_seen |= path == self.path;
+        }
+        main_seen
     }
 
     pub fn fetch(&self, target: &Destination, local: &str) -> Result<(), String> {
