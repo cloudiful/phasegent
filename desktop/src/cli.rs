@@ -74,6 +74,24 @@ fn windows_install_dir(home: &std::path::Path) -> Option<PathBuf> {
     )
 }
 
+fn adjacent_installed(executable: &str) -> Option<PathBuf> {
+    let current = env::current_exe().ok()?.canonicalize().ok()?;
+    let locator = velopack::locator::auto_locate_app_manifest(
+        velopack::locator::LocationContext::FromCurrentExe,
+    )
+    .ok()?;
+    let dir = locator.get_current_bin_dir().canonicalize().ok()?;
+    if current.parent() != Some(dir.as_path()) {
+        return None;
+    }
+    let path = dir.join(executable);
+    let resolved = path.canonicalize().ok()?;
+    if resolved != path || !resolved.is_file() {
+        return None;
+    }
+    Some(resolved)
+}
+
 fn installed() -> Option<PathBuf> {
     let cwd = env::current_dir().ok()?.canonicalize().ok()?;
     let home = env::home_dir()
@@ -81,6 +99,7 @@ fn installed() -> Option<PathBuf> {
         .canonicalize()
         .ok()?;
     let executable = format!("phasegent{}", env::consts::EXE_SUFFIX);
+    let packaged = adjacent_installed(&executable);
     let dirs = [home.join(".cargo/bin"), home.join(".local/bin")].into_iter();
     #[cfg(windows)]
     let dirs = dirs.chain(windows_install_dir(&home));
@@ -96,7 +115,7 @@ fn installed() -> Option<PathBuf> {
             .filter_map(|dir| PathBuf::from(dir).join(&executable).canonicalize().ok())
             .find(|p| p.is_file() && !p.starts_with(&cwd))
     });
-    user
+    packaged.or(user)
 }
 
 const INVALID: &str = "数据格式异常，请检查 CLI 版本";

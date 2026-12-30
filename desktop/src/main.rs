@@ -148,6 +148,9 @@ impl Workspace {
 }
 
 fn main() {
+    velopack::VelopackApp::build()
+        .set_auto_apply_on_startup(false)
+        .run();
     let mut spec = AppSpec::new("Phasegent", (1060., 700.), Workspace::new, view::workspace);
     spec.min_size = Some((600., 420.));
     spec.setup = Some(|s, wake| {
