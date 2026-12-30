@@ -56,12 +56,12 @@ function selectedChannel(): Channel {
   return value;
 }
 
-function run(command: string[], capture = false): string {
+function run(command: string[], capture = false, envOverrides?: Record<string, string>): string {
   const result = Bun.spawnSync(command, {
     stdout: capture ? "pipe" : "inherit",
     stderr: capture ? "pipe" : "inherit",
     stdin: "inherit",
-    env: { ...process.env },
+    env: { ...process.env, ...(envOverrides ?? {}) },
   });
   if (result.exitCode !== 0) throw new Error(`${basename(command[0] ?? "command")} failed with exit code ${result.exitCode}`);
   return `${result.stdout?.toString() ?? ""}${result.stderr?.toString() ?? ""}`;
@@ -224,7 +224,20 @@ export function pack(root: string): void {
   if (channel !== "osx") args.push("--delta", "None");
   if (channel === "win") args.push("--noPortable");
   if (channel === "osx") args.push("--bundleId", BUNDLE_ID);
-  run(args);
+  let temporary: string | undefined;
+  try {
+    let envOverrides: Record<string, string> | undefined;
+    if (channel === "linux") {
+      const temporaryParent = resolve(root, "desktop", "target", "velopack");
+      mkdirSync(temporaryParent, { recursive: true });
+      temporary = mkdtempSync(join(temporaryParent, "tmp-"));
+      chmodSync(temporary, 0o700);
+      envOverrides = { TMPDIR: temporary, TMP: temporary, TEMP: temporary };
+    }
+    run(args, false, envOverrides);
+  } finally {
+    if (temporary) rmSync(temporary, { recursive: true, force: true });
+  }
   requiredFile(join(output, vpkSourceAssetName(channel)), "Velopack desktop artifact");
   requiredFile(join(output, `releases.${channel}.json`), "Velopack release feed");
   requiredFile(join(output, expectedPackageName(channel, version)), "Velopack full package");
@@ -313,7 +326,42 @@ function normalizeFeed(
   return { asset, packageBytes };
 }
 
-async function validateNativeArtifact(channel: Channel, path: string): Promise<void> {
+function boundedDiagnosticList(values: string[], limit = 5, width = 80): string {
+  const shown = values.slice(0, limit).map((value) => {
+    const clipped = value.length > width ? `${value.slice(0, width)}...` : value;
+    return JSON.stringify(clipped);
+  });
+  const remaining = values.length - shown.length;
+  return `${shown.join(", ")}${remaining > 0 ? `, +${remaining} more` : ""}`;
+}
+
+function macZipEntries(path: string): string[] {
+  let result: ReturnType<typeof Bun.spawnSync>;
+  try {
+    result = Bun.spawnSync(["/usr/bin/unzip", "-Z1", path], {
+      stdout: "pipe",
+      stderr: "pipe",
+      env: { ...process.env },
+    });
+  } catch {
+    throw new Error("Could not list macOS desktop ZIP");
+  }
+  if (result.exitCode !== 0) {
+    const detail = `${result.stderr?.toString() ?? ""} ${result.stdout?.toString() ?? ""}`
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 200);
+    throw new Error(`Could not list macOS desktop ZIP${detail ? `: ${detail}` : ""}`);
+  }
+  const listing = result.stdout?.toString("utf8") ?? "";
+  check(listing.length <= 4 * 1024 * 1024, "macOS desktop ZIP listing is too large");
+  const lines = listing.split(/\r?\n/);
+  if (lines.length > 0 && lines[lines.length - 1] === "") lines.pop();
+  if (lines.length === 0) throw new Error("macOS desktop bundle is empty");
+  return lines;
+}
+
+function validateNativeArtifact(channel: Channel, path: string): void {
   requiredFile(path, "Velopack desktop artifact");
   if (channel === "win") {
     const magic = readMagic(path, 2);
@@ -333,23 +381,39 @@ async function validateNativeArtifact(channel: Channel, path: string): Promise<v
   if (magic.length !== 4 || magic[0] !== 0x50 || magic[1] !== 0x4b || magic[2] !== 0x03 || magic[3] !== 0x04) {
     throw new Error("macOS desktop bundle is not a ZIP archive");
   }
-  const archive = new Bun.Archive(await Bun.file(path).arrayBuffer());
-  const entries = await archive.files();
-  if (entries.size === 0) throw new Error("macOS desktop bundle is empty");
   const expectedApp = `${PACK_TITLE}.app`;
-  const topLevel = new Set<string>();
-  for (const name of entries.keys()) {
-    const segments = name.split("/");
-    if (segments.some((segment) => segment === ".." || segment === ".")) {
+  const entries = macZipEntries(path);
+  const roots = new Set<string>();
+  const entrySet = new Set<string>();
+  for (const entry of entries) {
+    if (entry.length === 0 || /[\0-\x1f\x7f\\]/.test(entry) || entry.startsWith("/")) {
       throw new Error("macOS desktop bundle contains an unsafe path");
     }
-    if (name.startsWith("/") || name.startsWith("\\")) {
-      throw new Error("macOS desktop bundle contains an absolute path");
+    const normalized = entry.endsWith("/") ? entry.slice(0, -1) : entry;
+    const segments = normalized.split("/");
+    if (segments.some((segment) => segment === "" || segment === "." || segment === "..")) {
+      throw new Error("macOS desktop bundle contains an unsafe path");
     }
-    topLevel.add(segments[0] ?? "");
+    entrySet.add(normalized);
+    roots.add(segments[0] ?? "");
   }
-  if (topLevel.size !== 1 || !topLevel.has(expectedApp)) {
-    throw new Error(`macOS desktop bundle must contain exactly ${expectedApp} at its root`);
+  const metadataRoot = "__MACOSX";
+  const appRoots = [...roots].filter((root) => root !== metadataRoot).sort();
+  const unexpected = appRoots.filter((root) => root !== expectedApp);
+  if (unexpected.length > 0) {
+    throw new Error(`macOS desktop bundle has unexpected roots: ${boundedDiagnosticList(unexpected)}`);
+  }
+  if (!appRoots.includes(expectedApp)) {
+    throw new Error(`macOS desktop bundle is missing ${expectedApp} at its root`);
+  }
+  const expectedPaths = [
+    `${expectedApp}/Contents/MacOS/${mainExeName("osx")}`,
+    `${expectedApp}/Contents/MacOS/${cliName("osx")}`,
+  ];
+  for (const expectedPath of expectedPaths) {
+    if (!entrySet.has(expectedPath)) {
+      throw new Error(`macOS desktop bundle is missing ${expectedPath}`);
+    }
   }
 }
 
@@ -387,7 +451,7 @@ export async function stageRelease(root: string): Promise<void> {
   const version = releaseVersion(root);
   const output = packOutputDir(root, channel);
   const sourceNative = join(output, vpkSourceAssetName(channel));
-  await validateNativeArtifact(channel, sourceNative);
+  validateNativeArtifact(channel, sourceNative);
   const feedName = `releases.${channel}.json`;
   const feedPath = join(output, feedName);
   requiredFile(feedPath, "Velopack release feed");
