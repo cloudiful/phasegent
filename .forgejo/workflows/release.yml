@@ -213,9 +213,8 @@ jobs:
           name: native-${{ github.run_id }}-desktop-${{ matrix.channel }}-updates
           path: dist/updates/*
 
-  github-release:
-    needs: [build, desktop]
-    if: success() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+  release:
+    needs: desktop
     uses: actions/workflows/.forgejo/workflows/packaged-release.yml@main
     with:
       release_manifest: *release_manifest
@@ -226,7 +225,7 @@ jobs:
       GH_RELEASE_PRIVATE_KEY: ${{ secrets.GH_RELEASE_PRIVATE_KEY }}
 
   homebrew:
-    needs: github-release
+    needs: release
     uses: actions/workflows/.forgejo/workflows/homebrew.yml@main
     with:
       publish: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
