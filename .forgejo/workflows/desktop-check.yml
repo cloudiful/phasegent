@@ -40,6 +40,7 @@ jobs:
       - name: Build native desktop
         shell: bash
         env:
+          RUSTC_WRAPPER: ''
           VELOPACK_CHANNEL: ${{ matrix.channel }}
           VELOPACK_TARGET: ${{ matrix.target }}
           VELOPACK_CLI_BUILD: '1'

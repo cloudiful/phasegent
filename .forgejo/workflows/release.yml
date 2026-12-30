@@ -69,6 +69,7 @@ jobs:
 
       - name: Build release binary
         env:
+          RUSTC_WRAPPER: ''
           CC_x86_64_unknown_linux_musl: musl-gcc
           CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER: musl-gcc
           CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_RUSTFLAGS: -C target-feature=+crt-static
@@ -181,6 +182,7 @@ jobs:
       - name: Build native desktop
         shell: bash
         env:
+          RUSTC_WRAPPER: ''
           VELOPACK_CHANNEL: ${{ matrix.channel }}
           VELOPACK_TARGET: ${{ matrix.target }}
           VELOPACK_CLI_DIR: cli-artifact
