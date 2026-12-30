@@ -1,7 +1,7 @@
 {
   "name": "phasegent",
   "private": true,
-  "version": "2.36.0",
+  "version": "2.37.0",
   "type": "module",
   "description": "phasegent OpenCode plugin and skills (Bun build and tests).",
   "author": "phasegent",
@@ -9,6 +9,7 @@
     "build:pi": "bun assets/pi/src/build.js",
     "build:plugin": "bun assets/opencode/src/build.js",
     "test:plugin": "bun test assets/opencode",
-    "test": "bun run test:plugin"
+    "test": "bun run test:plugin",
+    "release:velopack": "bun run scripts/velopack-release.ts"
   }
 }

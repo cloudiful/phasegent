@@ -36,6 +36,14 @@ ARCHIVE_ASSET_SUFFIXES = (
     "x86_64-pc-windows-msvc.msi",
 )
 ARCHIVE_SUFFIX = ".tar.zst"
+DESKTOP_ASSET_SUFFIXES = (
+    "windows-x64-setup.exe",
+    "macos-arm64.zip",
+    "linux-x64.AppImage",
+    "windows-x64-updates.zip",
+    "macos-arm64-updates.zip",
+    "linux-x64-updates.zip",
+)
 FORMULA_SUFFIXES = ("aarch64-apple-darwin", "x86_64-unknown-linux-musl")
 ARTIFACT_BYTES = 512 * 1024 * 1024
 CHECKSUM_BYTES = 1024 * 1024
@@ -105,7 +113,11 @@ def validate_release(release, tag):
     if not isinstance(author, dict) or author.get("login") != "cloudiful-release[bot]":
         fail("Expected published GitHub release")
     assets = release.get("assets")
-    if not isinstance(assets, list) or len(assets) != len(ASSET_SUFFIXES) + 1:
+    allowed_counts = (
+        len(ASSET_SUFFIXES) + 1,
+        len(ASSET_SUFFIXES) + len(DESKTOP_ASSET_SUFFIXES) + 1,
+    )
+    if not isinstance(assets, list) or len(assets) not in allowed_counts:
         fail("Unexpected GitHub release assets")
     names = []
     for asset in assets:
@@ -126,6 +138,15 @@ def validate_release(release, tag):
     expected = {}
     for suffix in suffixes:
         expected[f"phasegent-{tag}-{suffix}"] = ARTIFACT_BYTES
+    desktop_names = {
+        f"phasegent-desktop-{tag[1:]}-{suffix}" for suffix in DESKTOP_ASSET_SUFFIXES
+    }
+    present_desktop = present & desktop_names
+    if present_desktop and present_desktop != desktop_names:
+        fail("Unexpected GitHub release assets")
+    if present_desktop:
+        for name in desktop_names:
+            expected[name] = ARTIFACT_BYTES
     expected["SHA256SUMS"] = CHECKSUM_BYTES
     found = {}
     for asset in assets:

@@ -1,0 +1,70 @@
+name: Desktop release check
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: desktop-check-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: aio
+            target: x86_64-unknown-linux-gnu
+            channel: linux
+          - runner: macos-arm64
+            target: aarch64-apple-darwin
+            channel: osx
+          - runner: windows-amd64
+            target: x86_64-pc-windows-msvc
+            channel: win
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Preflight release manifests
+        uses: https://forgejo.cloud1ful.com/actions/workflows/actions/release-preflight@main
+        with:
+          manifests: Cargo.toml package.json
+          allow_branch: 'true'
+          target: ${{ matrix.target }}
+
+      - name: Build native desktop
+        shell: bash
+        env:
+          VELOPACK_CHANNEL: ${{ matrix.channel }}
+          VELOPACK_TARGET: ${{ matrix.target }}
+          VELOPACK_CLI_BUILD: '1'
+        run: bun run scripts/velopack-release.ts build
+
+      - name: Package Velopack release
+        shell: bash
+        env:
+          VELOPACK_CHANNEL: ${{ matrix.channel }}
+        run: bun run scripts/velopack-release.ts pack
+
+      - name: Stage desktop release
+        shell: bash
+        env:
+          VELOPACK_CHANNEL: ${{ matrix.channel }}
+        run: bun run scripts/velopack-release.ts stage
+
+      - name: Upload desktop check artifact
+        uses: https://forgejo.cloud1ful.com/actions/workflows/actions/upload-artifact@main
+        with:
+          name: desktop-check-${{ github.run_id }}-${{ matrix.channel }}
+          path: dist/native/*
+
+      - name: Upload desktop check updates
+        uses: https://forgejo.cloud1ful.com/actions/workflows/actions/upload-artifact@main
+        with:
+          name: desktop-check-${{ github.run_id }}-${{ matrix.channel }}-updates
+          path: dist/updates/*

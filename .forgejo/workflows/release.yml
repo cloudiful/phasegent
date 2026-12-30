@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  NATIVE_RELEASE_MANIFEST: &release_manifest '{"artifacts":[{"key":"x86_64-unknown-linux-musl","suffix":"x86_64-unknown-linux-musl"},{"key":"aarch64-apple-darwin","suffix":"aarch64-apple-darwin"},{"key":"x86_64-pc-windows-msvc.exe","suffix":"x86_64-pc-windows-msvc.exe"},{"key":"x86_64-pc-windows-msvc.msi","suffix":"x86_64-pc-windows-msvc.msi"}],"sources":["Cargo.toml","package.json"]}'
+  NATIVE_RELEASE_MANIFEST: &release_manifest '{"artifacts":[{"key":"x86_64-unknown-linux-musl","suffix":"x86_64-unknown-linux-musl"},{"key":"aarch64-apple-darwin","suffix":"aarch64-apple-darwin"},{"key":"x86_64-pc-windows-msvc.exe","suffix":"x86_64-pc-windows-msvc.exe"},{"key":"x86_64-pc-windows-msvc.msi","suffix":"x86_64-pc-windows-msvc.msi"},{"key":"desktop-win","name":"phasegent-desktop-{version}-windows-x64-setup.exe"},{"key":"desktop-osx","name":"phasegent-desktop-{version}-macos-arm64.zip"},{"key":"desktop-linux","name":"phasegent-desktop-{version}-linux-x64.AppImage"},{"key":"desktop-win-updates","name":"phasegent-desktop-{version}-windows-x64-updates.zip"},{"key":"desktop-osx-updates","name":"phasegent-desktop-{version}-macos-arm64-updates.zip"},{"key":"desktop-linux-updates","name":"phasegent-desktop-{version}-linux-x64-updates.zip"}],"sources":["Cargo.toml","package.json"]}'
 
 jobs:
   verify:
@@ -140,8 +140,79 @@ jobs:
           name: native-${{ github.run_id }}-${{ matrix.target }}.msi
           path: phasegent-${{ github.ref_name }}-${{ matrix.target }}.msi
 
-  github-release:
+  desktop:
     needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: aio
+            target: x86_64-unknown-linux-gnu
+            channel: linux
+            cli_artifact: x86_64-unknown-linux-musl
+          - runner: macos-arm64
+            target: aarch64-apple-darwin
+            channel: osx
+            cli_artifact: aarch64-apple-darwin
+          - runner: windows-amd64
+            target: x86_64-pc-windows-msvc
+            channel: win
+            cli_artifact: x86_64-pc-windows-msvc.exe
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Preflight release manifests
+        uses: https://forgejo.cloud1ful.com/actions/workflows/actions/release-preflight@main
+        with:
+          manifests: Cargo.toml package.json
+          target: ${{ matrix.target }}
+
+      - name: Download CLI artifact
+        uses: https://forgejo.cloud1ful.com/actions/workflows/actions/download-artifact@main
+        with:
+          name: native-${{ github.run_id }}-${{ matrix.cli_artifact }}
+          path: cli-artifact
+
+      - name: Build native desktop
+        shell: bash
+        env:
+          VELOPACK_CHANNEL: ${{ matrix.channel }}
+          VELOPACK_TARGET: ${{ matrix.target }}
+          VELOPACK_CLI_DIR: cli-artifact
+          VELOPACK_CLI_ARTIFACT: ${{ matrix.cli_artifact }}
+        run: bun run scripts/velopack-release.ts build
+
+      - name: Package Velopack release
+        shell: bash
+        env:
+          VELOPACK_CHANNEL: ${{ matrix.channel }}
+        run: bun run scripts/velopack-release.ts pack
+
+      - name: Stage desktop release
+        shell: bash
+        env:
+          VELOPACK_CHANNEL: ${{ matrix.channel }}
+        run: bun run scripts/velopack-release.ts stage
+
+      - name: Upload desktop artifact
+        uses: https://forgejo.cloud1ful.com/actions/workflows/actions/upload-artifact@main
+        with:
+          name: native-${{ github.run_id }}-desktop-${{ matrix.channel }}
+          path: dist/native/*
+
+      - name: Upload desktop updates
+        uses: https://forgejo.cloud1ful.com/actions/workflows/actions/upload-artifact@main
+        with:
+          name: native-${{ github.run_id }}-desktop-${{ matrix.channel }}-updates
+          path: dist/updates/*
+
+  github-release:
+    needs: [build, desktop]
     if: success() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     uses: actions/workflows/.forgejo/workflows/packaged-release.yml@main
     with:
