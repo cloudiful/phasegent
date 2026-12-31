@@ -224,6 +224,14 @@ impl TryFrom<&str> for CommentId {
     type Error = &'static str;
 
     fn try_from(value: &str) -> Result<Self, Self::Error> {
+        value.parse()
+    }
+}
+
+impl std::str::FromStr for CommentId {
+    type Err = &'static str;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
         let bytes: [u8; 36] = value.as_bytes().try_into().map_err(|_| "invalid UUID")?;
         for (index, byte) in bytes.iter().enumerate() {
             let valid = match index {
