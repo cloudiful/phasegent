@@ -1,6 +1,7 @@
 mod navigation;
 mod results;
 mod setup;
+mod update;
 use crate::{
     Screen, Workspace,
     cli::{Data, Entry, Page},
@@ -41,6 +42,9 @@ pub fn workspace(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
                 .padding(space::SM)
                 .fill(v.t.active),
         );
+    }
+    if let Some(banner) = v.update_banner() {
+        base = base.child(banner);
     }
     let reading = v.compact && s.reading;
     let mut queue = col()

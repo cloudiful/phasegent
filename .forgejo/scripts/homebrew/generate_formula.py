@@ -45,9 +45,11 @@ DESKTOP_ASSET_SUFFIXES = (
     "linux-x64-updates.zip",
 )
 FORMULA_SUFFIXES = ("aarch64-apple-darwin", "x86_64-unknown-linux-musl")
+VELOPACK_CHANNELS = ("win", "osx", "linux")
 ARTIFACT_BYTES = 512 * 1024 * 1024
 CHECKSUM_BYTES = 1024 * 1024
 SOURCE_BYTES = 4 * 1024 * 1024
+VELOPACK_JSON_BYTES = 4 * 1024 * 1024
 FORMULA_BYTES = 100000
 
 
@@ -100,6 +102,20 @@ def read_release(path):
         fail("Invalid release.json")
 
 
+def velopack_asset_names(version):
+    names = {}
+    for channel in VELOPACK_CHANNELS:
+        names[f"releases.{channel}.json"] = VELOPACK_JSON_BYTES
+        names[f"update.{channel}.json"] = VELOPACK_JSON_BYTES
+        package = (
+            f"PhasegentDesktop-{version}-full.nupkg"
+            if channel == "win"
+            else f"PhasegentDesktop-{version}-{channel}-full.nupkg"
+        )
+        names[package] = ARTIFACT_BYTES
+    return names
+
+
 def validate_release(release, tag):
     if not isinstance(release, dict):
         fail("Invalid release")
@@ -113,9 +129,11 @@ def validate_release(release, tag):
     if not isinstance(author, dict) or author.get("login") != "cloudiful-release[bot]":
         fail("Expected published GitHub release")
     assets = release.get("assets")
+    velopack_names = velopack_asset_names(tag[1:])
     allowed_counts = (
         len(ASSET_SUFFIXES) + 1,
         len(ASSET_SUFFIXES) + len(DESKTOP_ASSET_SUFFIXES) + 1,
+        len(ASSET_SUFFIXES) + len(DESKTOP_ASSET_SUFFIXES) + len(velopack_names) + 1,
     )
     if not isinstance(assets, list) or len(assets) not in allowed_counts:
         fail("Unexpected GitHub release assets")
@@ -147,6 +165,14 @@ def validate_release(release, tag):
     if present_desktop:
         for name in desktop_names:
             expected[name] = ARTIFACT_BYTES
+    present_velopack = present & set(velopack_names)
+    if present_velopack and present_velopack != set(velopack_names):
+        fail("Unexpected GitHub release assets")
+    if present_velopack and not present_desktop:
+        fail("Unexpected GitHub release assets")
+    if present_velopack:
+        for name, maximum in velopack_names.items():
+            expected[name] = maximum
     expected["SHA256SUMS"] = CHECKSUM_BYTES
     found = {}
     for asset in assets:

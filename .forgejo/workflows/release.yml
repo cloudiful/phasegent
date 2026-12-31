@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  NATIVE_RELEASE_MANIFEST: &release_manifest '{"artifacts":[{"key":"x86_64-unknown-linux-musl","suffix":"x86_64-unknown-linux-musl"},{"key":"aarch64-apple-darwin","suffix":"aarch64-apple-darwin"},{"key":"x86_64-pc-windows-msvc.exe","suffix":"x86_64-pc-windows-msvc.exe"},{"key":"x86_64-pc-windows-msvc.msi","suffix":"x86_64-pc-windows-msvc.msi"},{"key":"desktop-win","name":"phasegent-desktop-{version}-windows-x64-setup.exe"},{"key":"desktop-osx","name":"phasegent-desktop-{version}-macos-arm64.zip"},{"key":"desktop-linux","name":"phasegent-desktop-{version}-linux-x64.AppImage"},{"key":"desktop-win-updates","name":"phasegent-desktop-{version}-windows-x64-updates.zip"},{"key":"desktop-osx-updates","name":"phasegent-desktop-{version}-macos-arm64-updates.zip"},{"key":"desktop-linux-updates","name":"phasegent-desktop-{version}-linux-x64-updates.zip"}],"sources":["Cargo.toml","package.json"]}'
+  NATIVE_RELEASE_MANIFEST: &release_manifest '{"artifacts":[{"key":"x86_64-unknown-linux-musl","suffix":"x86_64-unknown-linux-musl"},{"key":"aarch64-apple-darwin","suffix":"aarch64-apple-darwin"},{"key":"x86_64-pc-windows-msvc.exe","suffix":"x86_64-pc-windows-msvc.exe"},{"key":"x86_64-pc-windows-msvc.msi","suffix":"x86_64-pc-windows-msvc.msi"},{"key":"desktop-win","name":"phasegent-desktop-{version}-windows-x64-setup.exe"},{"key":"desktop-osx","name":"phasegent-desktop-{version}-macos-arm64.zip"},{"key":"desktop-linux","name":"phasegent-desktop-{version}-linux-x64.AppImage"},{"key":"desktop-win-updates","name":"phasegent-desktop-{version}-windows-x64-updates.zip"},{"key":"desktop-osx-updates","name":"phasegent-desktop-{version}-macos-arm64-updates.zip"},{"key":"desktop-linux-updates","name":"phasegent-desktop-{version}-linux-x64-updates.zip"}],"velopack":{"packId":"PhasegentDesktop","signed":true},"sources":["Cargo.toml","package.json"]}'
 
 jobs:
   verify:
@@ -31,6 +31,12 @@ jobs:
         uses: actions/checkout@v7
         with:
           persist-credentials: false
+
+      - name: Verify update public key configuration
+        shell: bash
+        env:
+          PHASEGENT_UPDATE_PUBLIC_KEY: ${{ vars.UPDATE_PUBLIC_KEY }}
+        run: bun run scripts/velopack-version.ts --verify-update-public-key
 
       - name: Verify tag matches manifests
         uses: https://forgejo.cloud1ful.com/actions/workflows/actions/release-preflight@main
@@ -187,6 +193,7 @@ jobs:
           VELOPACK_TARGET: ${{ matrix.target }}
           VELOPACK_CLI_DIR: cli-artifact
           VELOPACK_CLI_ARTIFACT: ${{ matrix.cli_artifact }}
+          PHASEGENT_UPDATE_PUBLIC_KEY: ${{ vars.UPDATE_PUBLIC_KEY }}
         run: bun run scripts/velopack-release.ts build
 
       - name: Package Velopack release
@@ -194,6 +201,23 @@ jobs:
         env:
           VELOPACK_CHANNEL: ${{ matrix.channel }}
         run: bun run scripts/velopack-release.ts pack
+
+      - name: Resolve release version
+        id: release-version
+        shell: bash
+        run: bun run scripts/velopack-version.ts --release-version
+
+      - name: Upload signed Velopack feed and package
+        uses: https://forgejo.cloud1ful.com/actions/workflows/actions/upload-velopack@main
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        with:
+          output_dir: desktop/target/velopack/release/${{ matrix.channel }}
+          channel: ${{ matrix.channel }}
+          pack_id: PhasegentDesktop
+          version: ${{ steps.release-version.outputs.version }}
+          sign: 'true'
+          update_public_key: ${{ vars.UPDATE_PUBLIC_KEY }}
 
       - name: Stage desktop release
         shell: bash
@@ -220,6 +244,7 @@ jobs:
       release_manifest: *release_manifest
       publish: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
       publish_github: true
+      update_public_key: ${{ vars.UPDATE_PUBLIC_KEY }}
     secrets:
       GH_RELEASE_APP_ID: ${{ secrets.GH_RELEASE_APP_ID }}
       GH_RELEASE_PRIVATE_KEY: ${{ secrets.GH_RELEASE_PRIVATE_KEY }}

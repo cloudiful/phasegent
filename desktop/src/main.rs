@@ -1,6 +1,7 @@
 mod cli;
 mod setup;
 use setup::{Screen, Setup};
+mod update;
 mod view;
 
 use cli::{Data, Entry, Page, ReadRequest};
@@ -34,6 +35,10 @@ struct Workspace {
     job: Option<Job>,
     queued: Option<ReadRequest>,
     wake: Option<rune::Waker>,
+    update_client: Option<update::Client>,
+    update_state: update::State,
+    update_release: Option<update::AvailableUpdate>,
+    update_receiver: Option<Receiver<update::Reply>>,
 }
 
 impl Workspace {
@@ -61,6 +66,10 @@ impl Workspace {
             job: None,
             queued: None,
             wake: None,
+            update_client: update::configured(),
+            update_state: update::State::Idle,
+            update_release: None,
+            update_receiver: None,
         }
     }
 
@@ -154,9 +163,18 @@ fn main() {
     let mut spec = AppSpec::new("Phasegent", (1060., 700.), Workspace::new, view::workspace);
     spec.min_size = Some((600., 420.));
     spec.setup = Some(|s, wake| {
-        s.wake = Some(wake);
+        s.wake = Some(wake.clone());
+        s.start_update_check();
         s.start_setup(cli::setup::Action::Detect);
     });
-    spec.poll = Some(|s, _, _| s.poll_setup() || s.poll());
+    spec.poll = Some(|s, _, tx| {
+        let (update_changed, quit) = s.poll_update();
+        if quit {
+            tx.quit();
+        }
+        let setup_changed = s.poll_setup();
+        let task_changed = s.poll();
+        update_changed || quit || setup_changed || task_changed
+    });
     rune::run(spec);
 }

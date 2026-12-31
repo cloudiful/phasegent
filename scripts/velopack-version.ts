@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
-import { existsSync, readFileSync } from "node:fs";
-import { delimiter, join } from "node:path";
+import { appendFileSync, existsSync, readFileSync } from "node:fs";
+import { delimiter, join, resolve } from "node:path";
 
 export const VELOPACK_VERSION = "1.2.161";
 export const PACK_ID = "PhasegentDesktop";
@@ -195,8 +195,20 @@ function runCli(): number {
       console.log(VELOPACK_VERSION);
     } else if (process.argv.length === 4 && process.argv[2] === "--vpk" && process.argv[3] !== undefined) {
       console.log(installedVpkVersion(process.argv[3]));
+    } else if (process.argv.length === 3 && process.argv[2] === "--release-version") {
+      const output = process.env.GITHUB_OUTPUT;
+      if (!output) throw new Error("GITHUB_OUTPUT is required");
+      appendFileSync(output, `version=${releaseVersion(resolve(import.meta.dir, ".."))}\n`);
+    } else if (process.argv.length === 3 && process.argv[2] === "--verify-update-public-key") {
+      const value = process.env.PHASEGENT_UPDATE_PUBLIC_KEY ?? "";
+      const bytes = Buffer.from(value, "base64");
+      if (bytes.length !== 32 || bytes.toString("base64") !== value) {
+        throw new Error("Invalid PHASEGENT_UPDATE_PUBLIC_KEY");
+      }
     } else {
-      throw new Error(`usage: ${process.argv[1] ?? "velopack-version.ts"} [--vpk PATH]`);
+      throw new Error(
+        `usage: ${process.argv[1] ?? "velopack-version.ts"} [--vpk PATH | --release-version | --verify-update-public-key]`,
+      );
     }
     return 0;
   } catch (error) {

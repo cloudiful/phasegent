@@ -52,6 +52,20 @@ jobs:
           VELOPACK_CHANNEL: ${{ matrix.channel }}
         run: bun run scripts/velopack-release.ts pack
 
+      - name: Resolve release version
+        id: release-version
+        shell: bash
+        run: bun run scripts/velopack-version.ts --release-version
+
+      - name: Upload Velopack feed and package
+        uses: https://forgejo.cloud1ful.com/actions/workflows/actions/upload-velopack@main
+        with:
+          output_dir: desktop/target/velopack/release/${{ matrix.channel }}
+          channel: ${{ matrix.channel }}
+          pack_id: PhasegentDesktop
+          version: ${{ steps.release-version.outputs.version }}
+          sign: 'false'
+
       - name: Stage desktop release
         shell: bash
         env:

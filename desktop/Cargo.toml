@@ -8,6 +8,12 @@ publish = false
 cloudiful-ui = { git = "https://github.com/cloudiful/ui", rev = "9ed79a2bce6c04ced95837ff26cf9391a4babbb9" }
 rune = { git = "https://github.com/anomalyco/rune.git", branch = "dev" }
 rune-kit = { git = "https://github.com/anomalyco/rune.git", branch = "dev", default-features = false }
+base64 = "0.23.1"
+ed25519-dalek = "3.0.0"
+semver = "1.0.28"
+serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
+sha2 = "0.11.3"
+ureq = { version = "3.6.1", features = ["platform-verifier"] }
 url = "2.5.9"
-velopack = "1.2.161"
+velopack = { version = "1.2.161", features = ["public-utils"] }
