@@ -97,7 +97,7 @@ impl Setup {
 }
 impl Workspace {
     pub fn navigate(&mut self, screen: Screen) {
-        if self.setup.job.is_some() {
+        if self.setup.job.is_some() || self.update_state == crate::update::State::Applying {
             return;
         }
         self.setup.pat = secure_edit("");
@@ -143,6 +143,9 @@ impl Workspace {
         }
     }
     pub fn start_setup(&mut self, action: Action) {
+        if self.update_state == crate::update::State::Applying {
+            return;
+        }
         let Some(wake) = self.wake.clone() else {
             return;
         };
